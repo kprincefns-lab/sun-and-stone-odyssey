@@ -1,0 +1,244 @@
+import type { BiomeId, EnemyKind, RelicId } from "@/data/worldMap";
+import type { ElementAffix, WeaponRarity } from "@/data/weapons";
+
+export type PingKind = "secret" | "loot" | "heal" | "boss";
+
+export interface PlayerInput {
+  seq: number;
+  moveX: number; // -1..1
+  moveY: number; // -1..1 (down > 0.5 for pogo / drop-through / sun-slam)
+  jumpHeld: boolean;
+  jumpPressed: boolean;
+  dashPressed: boolean;
+  atk1Pressed: boolean;
+  atk2Pressed: boolean;
+  grapplePressed: boolean;
+  interactHeld: boolean;
+  interactPressed: boolean;
+  healPressed: boolean;
+  dropPressed: boolean;
+  warpPressed: boolean;
+  ping: PingKind | null;
+}
+
+export function emptyInput(): PlayerInput {
+  return {
+    seq: 0,
+    moveX: 0,
+    moveY: 0,
+    jumpHeld: false,
+    jumpPressed: false,
+    dashPressed: false,
+    atk1Pressed: false,
+    atk2Pressed: false,
+    grapplePressed: false,
+    interactHeld: false,
+    interactPressed: false,
+    healPressed: false,
+    dropPressed: false,
+    warpPressed: false,
+    ping: null,
+  };
+}
+
+export interface EquippedWeapon {
+  id: string;
+  rarity: WeaponRarity;
+}
+
+export interface Afterimage {
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  alpha: number;
+  color: string;
+}
+
+export interface PlayerState {
+  id: 1 | 2;
+  active: boolean;
+  name: string;
+  x: number;
+  y: number; // feet bottom-center y
+  vx: number;
+  vy: number;
+  facing: 1 | -1;
+  onGround: boolean;
+  onWall: -1 | 0 | 1;
+  coyoteTimer: number;
+  jumpBufferTimer: number;
+  dropThroughTimer: number;
+  dashTimer: number;
+  dashCooldown: number;
+  invulnTimer: number;
+  parryTimer: number;
+  parryCooldown: number;
+  grappleActive: boolean;
+  grappleTargetX: number;
+  grappleTargetY: number;
+  slamActive: boolean;
+  atkCooldown: number;
+  secCooldown: number;
+  atkAnimTimer: number;
+  atkDir: "front" | "down" | "up";
+  hp: number;
+  maxHp: number;
+  gourdCharges: number;
+  maxGourdCharges: number;
+  downed: boolean;
+  reviveProgress: number; // 0..1
+  primary: EquippedWeapon;
+  secondary: EquippedWeapon;
+  hurtFlash: number;
+  squashX: number;
+  squashY: number;
+  runCycle: number;
+  stillTimer: number;
+  afterimages: Afterimage[];
+  interactHint: string | null;
+}
+
+export interface StatusEffect {
+  affix: ElementAffix;
+  timer: number;
+  tickAccum: number;
+  sourcePlayer: 1 | 2;
+}
+
+export interface EnemyState {
+  id: string;
+  kind: EnemyKind;
+  isBoss: boolean;
+  bossTitle?: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  w: number;
+  h: number;
+  facing: 1 | -1;
+  hp: number;
+  maxHp: number;
+  state: "patrol" | "chase" | "telegraph" | "attack" | "recover" | "stunned";
+  stateTimer: number;
+  telegraphMax: number;
+  attackKind: "melee" | "ranged" | "leap" | "nova";
+  hurtFlash: number;
+  statuses: StatusEffect[];
+  patrolOriginX: number;
+  dead: boolean;
+  floating: boolean;
+  animTime: number;
+}
+
+export interface ProjectileState {
+  id: number;
+  owner: "p1" | "p2" | "enemy";
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  damage: number;
+  affix: ElementAffix;
+  color: string;
+  life: number;
+  maxLife: number;
+  pierce: boolean;
+  boomerang: boolean;
+  ricochet: boolean;
+  aoeRadius?: number;
+  originX: number;
+  originY: number;
+  hitIds: string[];
+  bounces: number;
+}
+
+export interface WorldDrop {
+  id: string;
+  x: number;
+  y: number;
+  vy: number;
+  weaponId: string;
+  rarity: WeaponRarity;
+  droppedBy?: 1 | 2;
+  bobPhase: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  gravity: number;
+  glow?: boolean;
+}
+
+export interface SlashArc {
+  x: number;
+  y: number;
+  facing: 1 | -1;
+  dir: "front" | "down" | "up";
+  radius: number;
+  color: string;
+  glowColor: string;
+  timer: number;
+  maxTimer: number;
+}
+
+export interface FloatingText {
+  id: number;
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface WorldPing {
+  id: number;
+  playerId: 1 | 2;
+  kind: PingKind;
+  label: string;
+  x: number;
+  y: number;
+  timer: number;
+}
+
+export interface DiscoveryToast {
+  id: number;
+  kind: "artifact" | "lore" | "relic" | "weapon" | "synergy" | "boss";
+  title: string;
+  subtitle: string;
+  icon?: string;
+  artifactId?: string;
+  loreId?: string;
+  timer: number;
+}
+
+export interface WorldSnapshot {
+  tick: number;
+  roomId: string;
+  biome: BiomeId;
+  players: [PlayerState, PlayerState];
+  enemies: EnemyState[];
+  projectiles: ProjectileState[];
+  drops: WorldDrop[];
+  openedChests: string[];
+  brokenTiles: string[];
+  collectedArtifacts: string[];
+  discoveredLore: string[];
+  unlockedRelics: RelicId[];
+  discoveredRooms: string[];
+  defeatedBosses: string[];
+  pings: WorldPing[];
+  gold: number;
+  activeBoss: { title: string; hp: number; maxHp: number } | null;
+}

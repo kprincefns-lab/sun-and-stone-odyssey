@@ -1,0 +1,996 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  BookOpen,
+  Compass,
+  Maximize2,
+  QrCode,
+  Repeat,
+  Sparkles,
+  Users,
+  Volume2,
+  VolumeX,
+  Zap,
+} from "lucide-react";
+import { BIOMES, ROOM_LIST } from "@/data/worldMap";
+import { AFFIX_META, RARITY_COLORS, WEAPONS } from "@/data/weapons";
+import { ARTIFACTS } from "@/data/artifactsLore";
+import { soundEngine } from "@/engine/audio";
+import { MetroidvaniaRenderer } from "@/engine/renderer";
+import { exportSaveCode, importSaveCode } from "@/engine/saveSystem";
+import { FIXED_DT, MetroidvaniaEngine } from "@/engine/simulation";
+import { emptyInput, type DiscoveryToast, type PingKind, type PlayerInput } from "@/engine/types";
+import { CoopManager, type CoopStatus } from "@/net/coopManager";
+import { CodexModal } from "./CodexModal";
+import { CoopModal } from "./CoopModal";
+import { TouchControls, type TouchInputRef } from "./TouchControls";
+import { WorldMapOverlay } from "./WorldMapOverlay";
+
+interface HudSnapshot {
+  roomId: string;
+  roomName: string;
+  biomeName: string;
+  p1Hp: number;
+  p1MaxHp: number;
+  p1Gourds: number;
+  p1Primary: string;
+  p1Secondary: string;
+  p1PrimaryRarity: string;
+  p1InteractHint: string | null;
+  p2Active: boolean;
+  p2Hp: number;
+  p2MaxHp: number;
+  p2Downed: boolean;
+  p2Primary: string;
+  p2Secondary: string;
+  p2InteractHint: string | null;
+  activeBoss: { title: string; hp: number; maxHp: number } | null;
+  discoveredRooms: string[];
+  collectedArtifacts: string[];
+  equippedArtifacts: string[];
+  discoveredLore: string[];
+  unlockedRelics: string[];
+  defeatedBosses: string[];
+  gold: number;
+  toasts: DiscoveryToast[];
+}
+
+declare global {
+  interface Window {
+    __SUN_STONE__?: {
+      engine: MetroidvaniaEngine;
+      coop: CoopManager;
+      getState: () => {
+        roomId: string;
+        coopRole: string;
+        coopConnected: boolean;
+        p1: { x: number; y: number; hp: number; primary: string; secondary: string };
+        p2: { active: boolean; x: number; y: number; hp: number };
+        enemiesAlive: number;
+        openedChests: string[];
+        collectedArtifacts: string[];
+        discoveredLore: string[];
+        discoveredRooms: string[];
+      };
+    };
+  }
+}
+
+export function GameRoot() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<MetroidvaniaEngine | null>(null);
+  const rendererRef = useRef<MetroidvaniaRenderer | null>(null);
+  const coopRef = useRef<CoopManager | null>(null);
+  const pausedRef = useRef<boolean>(true);
+
+  const keysRef = useRef<Record<string, boolean>>({});
+  const keyPulseRef = useRef<Partial<Record<keyof PlayerInput, boolean>>>({});
+  const pendingPingRef = useRef<PingKind | null>(null);
+  const guestInputRef = useRef<PlayerInput>(emptyInput());
+  const guestDiscreteQueueRef = useRef<PlayerInput[]>([]);
+  const seqRef = useRef(1);
+
+  const touchInputRef = useRef<TouchInputRef>({
+    moveX: 0,
+    moveY: 0,
+    jumpHeld: false,
+    jumpPressed: false,
+    dashPressed: false,
+    atk1Pressed: false,
+    atk2Pressed: false,
+    grapplePressed: false,
+    interactHeld: false,
+    interactPressed: false,
+    healPressed: false,
+  });
+
+  const [started, setStarted] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [codexOpen, setCodexOpen] = useState(false);
+  const [codexTab, setCodexTab] = useState<"artifacts" | "lore" | "weapons">("artifacts");
+  const [codexHighlight, setCodexHighlight] = useState<string | null>(null);
+  const [coopOpen, setCoopOpen] = useState(false);
+  const [showIosTip, setShowIosTip] = useState(false);
+  const [quickJoinCode, setQuickJoinCode] = useState("");
+  const [coopStatus, setCoopStatus] = useState<CoopStatus>({
+    role: "solo",
+    roomCode: "",
+    connected: false,
+    transport: "none",
+    statusText: "Solo Expedition",
+  });
+
+  const [hud, setHud] = useState<HudSnapshot>({
+    roomId: "tenoch_plaza",
+    roomName: "Tenochtitlan Solar Plaza",
+    biomeName: "Causeways of Tenochtitlan",
+    p1Hp: 100,
+    p1MaxHp: 100,
+    p1Gourds: 3,
+    p1Primary: "macuahuitl",
+    p1Secondary: "obsidian_sling",
+    p1PrimaryRarity: "Common",
+    p1InteractHint: null,
+    p2Active: false,
+    p2Hp: 100,
+    p2MaxHp: 100,
+    p2Downed: false,
+    p2Primary: "zulu_iklwa",
+    p2Secondary: "mayan_atlatl",
+    p2InteractHint: null,
+    activeBoss: null,
+    discoveredRooms: ["tenoch_plaza"],
+    collectedArtifacts: [],
+    equippedArtifacts: [],
+    discoveredLore: [],
+    unlockedRelics: [],
+    defeatedBosses: [],
+    gold: 0,
+    toasts: [],
+  });
+
+  const unlockAudio = useCallback(() => {
+    soundEngine.unlock();
+    const eng = engineRef.current;
+    if (eng) {
+      const biome = BIOMES[eng.getRoom().biome];
+      soundEngine.playBgm(biome.bgmTrack);
+    }
+  }, []);
+
+  // Detect iOS Safari non-standalone for fullscreen tip
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const ua = navigator.userAgent;
+    const isIos = /iPhone|iPad|iPod/i.test(ua);
+    const isStandalone =
+      window.matchMedia?.("(display-mode: standalone)").matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true;
+    if (isIos && !isStandalone) {
+      setShowIosTip(true);
+    }
+  }, []);
+
+  // Pause local simulation while on Title screen or Solo modals (never pauses active 2P session)
+  useEffect(() => {
+    pausedRef.current = !started || (!coopStatus.connected && (coopOpen || codexOpen || mapOpen));
+  }, [started, coopStatus.connected, coopOpen, codexOpen, mapOpen]);
+
+  // Request Screen Wake Lock while playing
+  useEffect(() => {
+    if (!started || typeof navigator === "undefined") return;
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (t: "screen") => Promise<{ release: () => Promise<void> }> };
+    };
+    nav.wakeLock
+      ?.request("screen")
+      .then((wl) => {
+        wakeLock = wl;
+      })
+      .catch(() => {});
+    return () => {
+      wakeLock?.release().catch(() => {});
+    };
+  }, [started]);
+
+  // Initialize Engine, Renderer, Co-op Manager, and 60 FPS Fixed-Timestep Loop
+  useEffect(() => {
+    const engine = new MetroidvaniaEngine({
+      onLoreOpen: (loreId) => {
+        setCodexHighlight(loreId);
+      },
+      onArtifactOpen: (artifactId) => {
+        setCodexHighlight(artifactId);
+      },
+    });
+    const renderer = new MetroidvaniaRenderer();
+    const coop = new CoopManager({
+      onStatus: (st) => setCoopStatus(st),
+      onGuestInput: (inp) => {
+        guestInputRef.current = { ...inp };
+        if (
+          inp.jumpPressed ||
+          inp.dashPressed ||
+          inp.atk1Pressed ||
+          inp.atk2Pressed ||
+          inp.grapplePressed ||
+          inp.interactPressed ||
+          inp.healPressed ||
+          inp.dropPressed ||
+          inp.warpPressed ||
+          inp.ping
+        ) {
+          guestDiscreteQueueRef.current.push({ ...inp });
+        }
+      },
+      onSnapshot: (snap) => {
+        engine.applySnapshot(snap);
+      },
+      onPeerConnectChange: (connected) => {
+        if (coop.role === "host") {
+          engine.setPlayer2Active(connected);
+        }
+      },
+    });
+
+    engineRef.current = engine;
+    rendererRef.current = renderer;
+    coopRef.current = coop;
+
+    // Expose clean inspection handle for automated Playwright QA
+    window.__SUN_STONE__ = {
+      engine,
+      coop,
+      getState: () => ({
+        roomId: engine.roomId,
+        coopRole: coop.role,
+        coopConnected: coop.connected,
+        p1: {
+          x: Math.round(engine.players[0].x),
+          y: Math.round(engine.players[0].y),
+          hp: engine.players[0].hp,
+          primary: engine.players[0].primary.id,
+          secondary: engine.players[0].secondary.id,
+        },
+        p2: {
+          active: engine.players[1].active,
+          x: Math.round(engine.players[1].x),
+          y: Math.round(engine.players[1].y),
+          hp: engine.players[1].hp,
+        },
+        enemiesAlive: engine.enemies.filter((e) => !e.dead).length,
+        openedChests: [...engine.progress.openedChests],
+        collectedArtifacts: [...engine.progress.collectedArtifacts],
+        discoveredLore: [...engine.progress.discoveredLore],
+        discoveredRooms: [...engine.progress.discoveredRooms],
+      }),
+    };
+
+    // Check ?join=SUN-XXXX in URL for instant QR Code guest auto-connect!
+    const params = new URLSearchParams(window.location.search);
+    const joinParam = params.get("join");
+    if (joinParam && joinParam.trim().length >= 4) {
+      setStarted(true);
+      engine.isGuestMode = true;
+      coop.joinRoom(joinParam.trim());
+    }
+
+    // Keyboard Listeners
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
+      const code = e.code;
+      if (!keysRef.current[code]) {
+        if (code === "Space" || code === "KeyW" || code === "ArrowUp" || code === "KeyZ") {
+          keyPulseRef.current.jumpPressed = true;
+        }
+        if (code === "KeyJ" || code === "KeyX" || code === "Enter") {
+          keyPulseRef.current.atk1Pressed = true;
+        }
+        if (code === "KeyK" || code === "KeyC") {
+          keyPulseRef.current.atk2Pressed = true;
+        }
+        if (code === "ShiftLeft" || code === "ShiftRight" || code === "KeyL") {
+          keyPulseRef.current.dashPressed = true;
+        }
+        if (code === "KeyG" || code === "KeyV") {
+          keyPulseRef.current.grapplePressed = true;
+        }
+        if (code === "KeyE" || code === "KeyF") {
+          keyPulseRef.current.interactPressed = true;
+        }
+        if (code === "KeyQ" || code === "KeyH") {
+          keyPulseRef.current.healPressed = true;
+        }
+        if (code === "KeyM") {
+          setMapOpen((prev) => !prev);
+        }
+        if (code === "Tab") {
+          e.preventDefault();
+          setCodexOpen((prev) => !prev);
+        }
+      }
+      keysRef.current[code] = true;
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysRef.current[e.code] = false;
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+
+    // Build per-tick local input from Touch + Keyboard + Gamepad
+    const readLocalInput = (): PlayerInput => {
+      const k = keysRef.current;
+      const kp = keyPulseRef.current;
+      const t = touchInputRef.current;
+
+      let moveX = t.moveX;
+      let moveY = t.moveY;
+      if (k.KeyA || k.ArrowLeft) moveX = -1;
+      if (k.KeyD || k.ArrowRight) moveX = 1;
+      if (k.KeyS || k.ArrowDown) moveY = 1;
+      if (k.KeyW || k.ArrowUp) moveY = -1;
+
+      let gpJump = false;
+      let gpAtk1 = false;
+      let gpAtk2 = false;
+      let gpDash = false;
+      let gpInteract = false;
+      const pads = navigator.getGamepads?.();
+      const pad = pads?.[0];
+      if (pad) {
+        if (Math.abs(pad.axes[0] ?? 0) > 0.2) moveX = pad.axes[0];
+        if (Math.abs(pad.axes[1] ?? 0) > 0.25) moveY = pad.axes[1];
+        gpJump = !!pad.buttons[0]?.pressed;
+        gpAtk1 = !!pad.buttons[2]?.pressed;
+        gpAtk2 = !!pad.buttons[1]?.pressed;
+        gpDash = !!pad.buttons[5]?.pressed;
+        gpInteract = !!pad.buttons[3]?.pressed;
+      }
+
+      const inp: PlayerInput = {
+        seq: seqRef.current++,
+        moveX,
+        moveY,
+        jumpHeld: t.jumpHeld || !!(k.Space || k.KeyW || k.ArrowUp || k.KeyZ) || gpJump,
+        jumpPressed: t.jumpPressed || !!kp.jumpPressed,
+        dashPressed: t.dashPressed || !!kp.dashPressed || gpDash,
+        atk1Pressed: t.atk1Pressed || !!kp.atk1Pressed || gpAtk1,
+        atk2Pressed: t.atk2Pressed || !!kp.atk2Pressed || gpAtk2,
+        grapplePressed: t.grapplePressed || !!kp.grapplePressed,
+        interactHeld: t.interactHeld || !!(k.KeyE || k.KeyF) || gpInteract,
+        interactPressed: t.interactPressed || !!kp.interactPressed,
+        healPressed: t.healPressed || !!kp.healPressed,
+        dropPressed: !!kp.dropPressed,
+        warpPressed: !!kp.warpPressed,
+        ping: pendingPingRef.current,
+      };
+
+      // Clear one-shot pulses
+      t.jumpPressed = false;
+      t.dashPressed = false;
+      t.atk1Pressed = false;
+      t.atk2Pressed = false;
+      t.grapplePressed = false;
+      t.interactPressed = false;
+      t.healPressed = false;
+      keyPulseRef.current = {};
+      pendingPingRef.current = null;
+      return inp;
+    };
+
+    // Main 60 FPS fixed-timestep rAF loop
+    let rafId = 0;
+    let lastTime = performance.now();
+    let accum = 0;
+    let netAccum = 0;
+    let hudAccum = 0;
+
+    const frame = (now: number) => {
+      const frameDt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      accum += frameDt;
+      netAccum += frameDt;
+      hudAccum += frameDt;
+
+      const localInp = readLocalInput();
+
+      if (coop.role === "guest") {
+        // Guest sends inputs at ~28Hz (and immediately on discrete actions)
+        const hasDiscrete =
+          localInp.jumpPressed ||
+          localInp.dashPressed ||
+          localInp.atk1Pressed ||
+          localInp.atk2Pressed ||
+          localInp.grapplePressed ||
+          localInp.interactPressed ||
+          localInp.healPressed ||
+          localInp.dropPressed ||
+          localInp.warpPressed ||
+          localInp.ping !== null;
+        if (hasDiscrete || netAccum >= 0.036) {
+          netAccum = 0;
+          coop.sendInput(localInp);
+        }
+        while (accum >= FIXED_DT) {
+          accum -= FIXED_DT;
+          engine.step(emptyInput(), emptyInput());
+        }
+      } else {
+        // Solo or Authoritative Host
+        let steppedOnce = false;
+        while (accum >= FIXED_DT) {
+          accum -= FIXED_DT;
+          if (pausedRef.current) continue;
+          const p1Inp = steppedOnce
+            ? {
+                ...localInp,
+                jumpPressed: false,
+                dashPressed: false,
+                atk1Pressed: false,
+                atk2Pressed: false,
+                grapplePressed: false,
+                interactPressed: false,
+                healPressed: false,
+                dropPressed: false,
+                warpPressed: false,
+                ping: null,
+              }
+            : localInp;
+          steppedOnce = true;
+
+          const queuedP2 = guestDiscreteQueueRef.current.shift();
+          const p2Inp = queuedP2 ?? {
+            ...guestInputRef.current,
+            jumpPressed: false,
+            dashPressed: false,
+            atk1Pressed: false,
+            atk2Pressed: false,
+            grapplePressed: false,
+            interactPressed: false,
+            healPressed: false,
+            dropPressed: false,
+            warpPressed: false,
+            ping: null,
+          };
+          engine.step(p1Inp, p2Inp);
+        }
+
+        if (coop.role === "host" && netAccum >= 0.036) {
+          netAccum = 0;
+          coop.sendSnapshot(engine.getSnapshot());
+        }
+      }
+
+      // Render Canvas at Retina DPR
+      const canvas = canvasRef.current;
+      if (canvas) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const cssW = canvas.clientWidth || window.innerWidth;
+        const cssH = canvas.clientHeight || window.innerHeight;
+        const targetW = Math.floor(cssW * dpr);
+        const targetH = Math.floor(cssH * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.save();
+          ctx.scale(dpr, dpr);
+          renderer.render(ctx, cssW, cssH, engine, coop.role === "guest" ? 2 : 1, frameDt);
+          ctx.restore();
+        }
+      }
+
+      // Sync React HUD at ~12 Hz to keep frame times flat
+      if (hudAccum >= 0.085) {
+        hudAccum = 0;
+        const room = engine.getRoom();
+        const biome = BIOMES[room.biome];
+        const p1 = engine.players[0];
+        const p2 = engine.players[1];
+        const boss = engine.enemies.find((e) => e.isBoss && !e.dead);
+        setHud({
+          roomId: room.id,
+          roomName: room.name,
+          biomeName: biome.name,
+          p1Hp: p1.hp,
+          p1MaxHp: p1.maxHp,
+          p1Gourds: p1.gourdCharges,
+          p1Primary: p1.primary.id,
+          p1Secondary: p1.secondary.id,
+          p1PrimaryRarity: p1.primary.rarity,
+          p1InteractHint: p1.interactHint,
+          p2Active: p2.active,
+          p2Hp: p2.hp,
+          p2MaxHp: p2.maxHp,
+          p2Downed: p2.downed,
+          p2Primary: p2.primary.id,
+          p2Secondary: p2.secondary.id,
+          p2InteractHint: p2.interactHint,
+          activeBoss: boss
+            ? { title: boss.bossTitle ?? "GUARDIAN", hp: boss.hp, maxHp: boss.maxHp }
+            : null,
+          discoveredRooms: [...engine.progress.discoveredRooms],
+          collectedArtifacts: [...engine.progress.collectedArtifacts],
+          equippedArtifacts: [...engine.progress.equippedArtifacts],
+          discoveredLore: [...engine.progress.discoveredLore],
+          unlockedRelics: [...engine.progress.unlockedRelics],
+          defeatedBosses: [...engine.progress.defeatedBosses],
+          gold: engine.progress.gold,
+          toasts: [...engine.toasts],
+        });
+      }
+
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      coop.disconnect();
+    };
+  }, []);
+
+  const handleFullscreenLandscape = async () => {
+    unlockAudio();
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      } else {
+        await document.exitFullscreen?.();
+      }
+      const orient = screen.orientation as unknown as { lock?: (m: string) => Promise<void> };
+      await orient?.lock?.("landscape");
+    } catch {
+      // Safari / unsupported browsers gracefully skip
+    }
+  };
+
+  const handleHostCoop = async () => {
+    unlockAudio();
+    setStarted(true);
+    const eng = engineRef.current;
+    const coop = coopRef.current;
+    if (!eng || !coop) return;
+    await coop.startHost(eng.getSnapshot());
+  };
+
+  const handleJoinCoop = async (code: string) => {
+    unlockAudio();
+    setStarted(true);
+    const eng = engineRef.current;
+    const coop = coopRef.current;
+    if (!eng || !coop) return;
+    eng.isGuestMode = true;
+    await coop.joinRoom(code);
+    setCoopOpen(false);
+  };
+
+  const isGuest = coopStatus.role === "guest";
+  const localHp = isGuest ? hud.p2Hp : hud.p1Hp;
+  const localMaxHp = isGuest ? hud.p2MaxHp : hud.p1MaxHp;
+  const localHint = isGuest ? hud.p2InteractHint : hud.p1InteractHint;
+  const primaryW = WEAPONS[isGuest ? hud.p2Primary : hud.p1Primary] ?? WEAPONS.macuahuitl;
+  const secondaryW = WEAPONS[isGuest ? hud.p2Secondary : hud.p1Secondary] ?? WEAPONS.obsidian_sling;
+
+  return (
+    <main className="fixed inset-0 h-[100dvh] w-[100dvw] overflow-hidden bg-slate-950 select-none touch-none">
+      {/* 60 FPS Fullscreen Metroidvania Canvas */}
+      <canvas ref={canvasRef} className="block h-full w-full" />
+
+      {/* TOP HUD BAR (Zero overlap with bottom touch controls on 844x390 landscape) */}
+      {started && (
+        <header
+          className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 px-2.5 pt-2 sm:px-4"
+          style={{
+            paddingTop: "max(0.45rem, env(safe-area-inset-top))",
+            paddingLeft: "max(0.65rem, env(safe-area-inset-left))",
+            paddingRight: "max(0.65rem, env(safe-area-inset-right))",
+          }}
+        >
+          {/* TOP-LEFT: Player Vitals & Weapon Pills */}
+          <div className="pointer-events-auto flex flex-col gap-1">
+            <div className="flex items-center gap-2 rounded-xl border border-amber-400/35 bg-slate-950/75 px-2.5 py-1 backdrop-blur-md">
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between gap-2 text-[9px] font-black tracking-wider text-amber-200 uppercase">
+                  <span>{isGuest ? "P2 KANDAKE" : "P1 TONATIUH"}</span>
+                  <span className="font-mono text-emerald-300">
+                    {localHp}/{localMaxHp}
+                  </span>
+                </div>
+                <div className="mt-0.5 h-1.5 w-24 overflow-hidden rounded-full bg-slate-800 sm:w-28">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-400 transition-all duration-150"
+                    style={{ width: `${Math.max(0, Math.min(100, (localHp / localMaxHp) * 100))}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Primary + Secondary mini weapon pills */}
+              <div className="hidden items-center gap-1 border-l border-slate-700 pl-2 sm:flex">
+                <span
+                  className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900/90 px-1.5 py-0.5 text-[9px] font-extrabold text-slate-100"
+                  style={{ borderColor: `${RARITY_COLORS[primaryW.rarity]}66` }}
+                >
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: AFFIX_META[primaryW.affix].color }}
+                  />
+                  {primaryW.name.split(" ").slice(-1)[0]}
+                </span>
+                <span className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900/90 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: AFFIX_META[secondaryW.affix].color }}
+                  />
+                  {secondaryW.name.split(" ").slice(-1)[0]}
+                </span>
+              </div>
+            </div>
+
+            {/* Co-op Partner Compact Bar + Single-Row Quick Actions */}
+            {hud.p2Active && (
+              <div className="flex flex-nowrap items-center gap-1">
+                <div className="flex items-center gap-1 rounded-lg border border-sky-400/40 bg-slate-950/75 px-1.5 py-0.5 text-[8px] font-extrabold text-sky-200">
+                  <span>{isGuest ? "P1" : "P2"}</span>
+                  <div className="h-1.5 w-11 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full ${hud.p2Downed ? "bg-rose-500" : "bg-sky-400"}`}
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(
+                            100,
+                            ((isGuest ? hud.p1Hp : hud.p2Hp) / (isGuest ? hud.p1MaxHp : hud.p2MaxHp)) *
+                              100
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-warp-partner"
+                  onClick={() => {
+                    keyPulseRef.current.warpPressed = true;
+                  }}
+                  className="flex items-center gap-0.5 rounded-lg border border-amber-400/40 bg-amber-950/80 px-1.5 py-0.5 text-[8px] font-black text-amber-200 active:scale-95"
+                >
+                  <Zap className="h-2.5 w-2.5" /> Warp
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-trade-weapon"
+                  onClick={() => {
+                    keyPulseRef.current.dropPressed = true;
+                  }}
+                  className="flex items-center gap-0.5 rounded-lg border border-teal-400/40 bg-teal-950/80 px-1.5 py-0.5 text-[8px] font-black text-teal-200 active:scale-95"
+                >
+                  <Repeat className="h-2.5 w-2.5" /> Trade
+                </button>
+                {(["secret", "loot", "heal", "boss"] as PingKind[]).map((pk) => (
+                  <button
+                    key={pk}
+                    type="button"
+                    onClick={() => {
+                      pendingPingRef.current = pk;
+                    }}
+                    className="hidden rounded-md border border-slate-700 bg-slate-900/80 px-1 py-0.5 text-[8px] font-bold text-slate-300 uppercase hover:border-sky-400 md:inline-block"
+                  >
+                    {pk}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* TOP-CENTER: Sleek 1-Line Room Banner + Boss HP Bar */}
+          <div className="hidden max-w-[200px] flex-col items-center gap-1 sm:flex">
+            <div className="max-w-full rounded-full border border-amber-400/30 bg-slate-950/75 px-3 py-0.5 text-center backdrop-blur-md">
+              <span
+                data-testid="hud-room-name"
+                className="block truncate whitespace-nowrap text-[9px] font-black tracking-wider text-amber-200 uppercase"
+              >
+                {hud.roomName}
+              </span>
+            </div>
+            {hud.activeBoss && (
+              <div className="w-52 rounded-lg border border-rose-500/60 bg-slate-950/85 px-2.5 py-1 shadow-lg">
+                <div className="flex justify-between text-[9px] font-black text-rose-300 uppercase">
+                  <span className="truncate">{hud.activeBoss.title}</span>
+                  <span>{Math.max(0, Math.round(hud.activeBoss.hp))}</span>
+                </div>
+                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-gradient-to-r from-rose-600 to-amber-400 transition-all"
+                    style={{ width: `${(hud.activeBoss.hp / hud.activeBoss.maxHp) * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* TOP-RIGHT: Mini Fog-of-War Minimap + Action Buttons */}
+          <div className="pointer-events-auto flex items-center gap-1">
+            {/* Clickable Live Minimap */}
+            <button
+              type="button"
+              data-testid="btn-open-map"
+              onClick={() => setMapOpen(true)}
+              title="Open World Map (M)"
+              className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 p-1.5 backdrop-blur-md hover:border-amber-300"
+            >
+              <div className="grid grid-cols-8 gap-[2px]">
+                {Array.from({ length: 24 }).map((_, i) => {
+                  const gx = i % 8;
+                  const gy = Math.floor(i / 8);
+                  const r = ROOM_LIST.find((rm) => rm.gx === gx && rm.gy === gy);
+                  if (!r) return <span key={i} className="h-1.5 w-2" />;
+                  const disc = hud.discoveredRooms.includes(r.id);
+                  const cur = r.id === hud.roomId;
+                  return (
+                    <span
+                      key={i}
+                      className={`h-1.5 w-2 rounded-[1px] ${cur ? "animate-pulse ring-1 ring-white" : ""}`}
+                      style={{
+                        backgroundColor: cur
+                          ? "#ffffff"
+                          : disc
+                          ? BIOMES[r.biome].mapColor
+                          : "rgba(51,65,85,0.45)",
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              <Compass className="h-3.5 w-3.5 text-amber-300" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="btn-open-codex"
+              onClick={() => {
+                setCodexTab("artifacts");
+                setCodexOpen(true);
+              }}
+              title="Artifacts & Historical Codex (Tab)"
+              className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 px-2 py-1.5 text-[10px] font-black text-amber-200 backdrop-blur-md hover:border-amber-300"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              <span>
+                {hud.collectedArtifacts.length}/{ARTIFACTS.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="btn-open-coop"
+              onClick={() => setCoopOpen(true)}
+              title="2-Player QR Co-op"
+              className={`flex items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[10px] font-black backdrop-blur-md ${
+                coopStatus.connected
+                  ? "border-emerald-400 bg-emerald-950/85 text-emerald-200"
+                  : "border-sky-400/45 bg-slate-950/80 text-sky-200 hover:border-sky-300"
+              }`}
+            >
+              <Users className="h-3.5 w-3.5" />
+              <span>{coopStatus.connected ? "2P LIVE" : "2P QR"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleFullscreenLandscape}
+              title="Fullscreen & Landscape Lock"
+              aria-label="Fullscreen"
+              className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !muted;
+                setMuted(next);
+                soundEngine.setMuted(next);
+              }}
+              aria-label="Toggle Mute"
+              className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
+            >
+              {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-400" /> : <Volume2 className="h-3.5 w-3.5 text-amber-300" />}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* DISCOVERY TOASTS (Cleanly positioned below top HUD with zero overlap) */}
+      {started && hud.toasts.length > 0 && (
+        <div className="pointer-events-none fixed left-1/2 top-[60px] z-30 flex -translate-x-1/2 flex-col items-center gap-1">
+          {hud.toasts.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                if (t.artifactId) {
+                  setCodexTab("artifacts");
+                  setCodexHighlight(t.artifactId);
+                  setCodexOpen(true);
+                } else if (t.loreId) {
+                  setCodexTab("lore");
+                  setCodexHighlight(t.loreId);
+                  setCodexOpen(true);
+                }
+              }}
+              className="pointer-events-auto flex items-center gap-2 rounded-xl border border-amber-300/70 bg-slate-950/90 px-3 py-1.5 text-left shadow-xl backdrop-blur-md"
+            >
+              {t.icon ? (
+                <img src={t.icon} alt="" className="h-7 w-7 object-contain" />
+              ) : (
+                <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
+              )}
+              <div>
+                <div className="text-[11px] font-black tracking-wide text-amber-200 uppercase">
+                  {t.title}
+                </div>
+                <div className="text-[10px] text-slate-300">{t.subtitle}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* iOS Safari Add-to-Home-Screen Fullscreen Tip */}
+      {showIosTip && started && (
+        <div className="fixed bottom-2 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/50 bg-slate-950/90 px-3 py-1 text-[10px] text-amber-100">
+          <span>Tip: Tap Share → Add to Home Screen for true fullscreen!</span>
+          <button
+            type="button"
+            onClick={() => setShowIosTip(false)}
+            className="font-black text-amber-300"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* MULTI-TOUCH MOBILE CONTROLS */}
+      {started && !mapOpen && !codexOpen && !coopOpen && (
+        <TouchControls
+          inputRef={touchInputRef}
+          interactHint={localHint}
+          gourdCharges={hud.p1Gourds}
+          hasGrapple={hud.unlockedRelics.includes("grapple")}
+          hasSlam={hud.unlockedRelics.includes("slam")}
+          onUnlockAudio={unlockAudio}
+        />
+      )}
+
+      {/* TITLE / QUICK-LAUNCH OVERLAY */}
+      {!started && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[3px]">
+          <div className="w-full max-w-xl rounded-2xl border border-amber-400/50 bg-slate-950/90 p-5 text-center shadow-2xl">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-0.5 text-[10px] font-black tracking-widest text-amber-300 uppercase">
+              <Sparkles className="h-3 w-3" /> 2-Player Cross-Phone Metroidvania
+            </div>
+            <h1 className="mt-2 bg-gradient-to-r from-amber-200 via-yellow-400 to-orange-400 bg-clip-text text-3xl font-black tracking-tight text-transparent sm:text-4xl">
+              SUN &amp; STONE: ODYSSEY
+            </h1>
+            <p className="mt-1.5 text-xs text-slate-300">
+              Fluid Silksong acrobatics &amp; Dead Cells combat across Tenochtitlan, Tikal, Great Zimbabwe, Meroë, Benin &amp; Lalibela.
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                data-testid="btn-play-solo"
+                onClick={() => {
+                  unlockAudio();
+                  setStarted(true);
+                }}
+                className="rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-6 py-2.5 text-xs font-black tracking-wider text-slate-950 uppercase shadow-lg active:scale-95"
+              >
+                Start Expedition
+              </button>
+              <button
+                type="button"
+                data-testid="btn-title-host-qr"
+                onClick={async () => {
+                  await handleHostCoop();
+                  setCoopOpen(true);
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-sky-400/60 bg-sky-500/20 px-4 py-2.5 text-xs font-black tracking-wider text-sky-200 uppercase active:scale-95"
+              >
+                <QrCode className="h-4 w-4" /> Host 2P Co-op (QR)
+              </button>
+            </div>
+
+            <div className="mx-auto mt-3 flex max-w-xs items-center gap-1.5">
+              <input
+                type="text"
+                value={quickJoinCode}
+                onChange={(e) => setQuickJoinCode(e.target.value.toUpperCase())}
+                placeholder="Join Room Code (SUN-XXXX)"
+                className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] font-bold tracking-wider text-white uppercase focus:border-sky-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (quickJoinCode.trim()) handleJoinCoop(quickJoinCode.trim());
+                }}
+                className="shrink-0 rounded-lg bg-slate-800 px-3 py-1.5 text-[11px] font-extrabold text-sky-300 hover:bg-slate-700"
+              >
+                Join
+              </button>
+            </div>
+
+            <div className="mt-3 text-[10px] text-slate-400">
+              Touch Controls or Keyboard: <span className="text-amber-200">WASD/Arrows</span> Move •{" "}
+              <span className="text-amber-200">Space</span> Jump/Wall-Jump •{" "}
+              <span className="text-amber-200">J</span> Strike/Pogo •{" "}
+              <span className="text-amber-200">K</span> Bow/Parry •{" "}
+              <span className="text-amber-200">Shift</span> Dash •{" "}
+              <span className="text-amber-200">E</span> Interact
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODALS */}
+      <CoopModal
+        open={coopOpen}
+        onClose={() => setCoopOpen(false)}
+        coopStatus={coopStatus}
+        onHost={handleHostCoop}
+        onJoin={handleJoinCoop}
+        onDisconnect={() => {
+          coopRef.current?.disconnect();
+          engineRef.current?.setPlayer2Active(false);
+          if (engineRef.current) engineRef.current.isGuestMode = false;
+        }}
+        onExportSave={() =>
+          engineRef.current ? exportSaveCode(engineRef.current.progress) : ""
+        }
+        onImportSave={(code) => {
+          const parsed = importSaveCode(code);
+          if (!parsed || !engineRef.current) return false;
+          engineRef.current.progress = parsed;
+          engineRef.current.syncPlayerStatsFromArtifacts();
+          engineRef.current.loadRoom(parsed.currentRoomId, 180, 14 * 40, false);
+          return true;
+        }}
+      />
+
+      <WorldMapOverlay
+        open={mapOpen}
+        onClose={() => setMapOpen(false)}
+        currentRoomId={hud.roomId}
+        discoveredRooms={hud.discoveredRooms}
+        collectedArtifacts={hud.collectedArtifacts}
+        defeatedBosses={hud.defeatedBosses}
+        onFastTravel={(rid) => {
+          if (!isGuest) engineRef.current?.fastTravelToRoom(rid);
+        }}
+      />
+
+      <CodexModal
+        open={codexOpen}
+        onClose={() => setCodexOpen(false)}
+        collectedArtifacts={hud.collectedArtifacts}
+        equippedArtifacts={hud.equippedArtifacts}
+        discoveredLore={hud.discoveredLore}
+        initialTab={codexTab}
+        highlightId={codexHighlight}
+        onToggleEquipArtifact={(aid) => engineRef.current?.toggleEquipArtifact(aid)}
+      />
+    </main>
+  );
+}

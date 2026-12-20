@@ -1,0 +1,17 @@
+{
+  "name": "Sun & Stone: Odyssey",
+  "short_name": "Sun & Stone",
+  "description": "2-Player Cross-Phone Action Metroidvania across Ancient Mesoamerican and African Civilizations",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0b0d17",
+  "theme_color": "#d97706",
+  "icons": [
+    {
+      "src": "/assets/artifact_piedra_sol.png",
+      "sizes": "128x128",
+      "type": "image/png"
+    }
+  ]
+}
