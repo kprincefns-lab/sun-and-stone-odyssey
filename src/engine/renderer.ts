@@ -1,4 +1,4 @@
-import { BIOMES, ROOM_ROWS, TILE_SIZE } from "@/data/worldMap";
+import { BIOMES, ROOM_ROWS, TILE_SIZE, WORLD_ROOMS } from "@/data/worldMap";
 import { ARTIFACTS } from "@/data/artifactsLore";
 import { AFFIX_META, RARITY_COLORS, WEAPONS } from "@/data/weapons";
 import { soundEngine } from "./audio";
@@ -251,19 +251,71 @@ export class MetroidvaniaRenderer {
   ) {
     const room = engine.getRoom();
     const worldW = room.cols * TILE_SIZE;
-    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4);
+    const worldH = ROOM_ROWS * TILE_SIZE;
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.5);
+    const drift = Math.sin(this.time * 5.2) * 5;
+
     ctx.save();
-    ctx.fillStyle = accentColor;
-    ctx.globalAlpha = 0.35 + pulse * 0.35;
     for (const ex of room.exits) {
+      const targetName = WORLD_ROOMS[ex.targetRoom]?.name ?? "Next Chamber";
       if (ex.dir === "right") {
-        ctx.fillRect(worldW - 10, 10 * TILE_SIZE, 10, 4 * TILE_SIZE);
+        const g = ctx.createLinearGradient(worldW - 44, 0, worldW, 0);
+        g.addColorStop(0, "rgba(251, 191, 36, 0)");
+        g.addColorStop(1, accentColor);
+        ctx.globalAlpha = 0.25 + pulse * 0.22;
+        ctx.fillStyle = g;
+        ctx.fillRect(worldW - 44, 10 * TILE_SIZE, 44, 4 * TILE_SIZE);
+
+        ctx.globalAlpha = 0.85 + pulse * 0.15;
+        ctx.fillStyle = "#fef08a";
+        ctx.font = "bold 20px sans-serif";
+        ctx.textAlign = "right";
+        ctx.fillText("»", worldW - 10 + drift * 0.5, 12.2 * TILE_SIZE);
+        ctx.font = "bold 9px sans-serif";
+        ctx.fillStyle = "#fde68a";
+        ctx.fillText(targetName.toUpperCase(), worldW - 12, 10.6 * TILE_SIZE);
       } else if (ex.dir === "left") {
-        ctx.fillRect(0, 10 * TILE_SIZE, 10, 4 * TILE_SIZE);
+        const g = ctx.createLinearGradient(0, 0, 44, 0);
+        g.addColorStop(0, accentColor);
+        g.addColorStop(1, "rgba(251, 191, 36, 0)");
+        ctx.globalAlpha = 0.25 + pulse * 0.22;
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 10 * TILE_SIZE, 44, 4 * TILE_SIZE);
+
+        ctx.globalAlpha = 0.85 + pulse * 0.15;
+        ctx.fillStyle = "#fef08a";
+        ctx.font = "bold 20px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("«", 10 - drift * 0.5, 12.2 * TILE_SIZE);
+        ctx.font = "bold 9px sans-serif";
+        ctx.fillStyle = "#fde68a";
+        ctx.fillText(targetName.toUpperCase(), 12, 10.6 * TILE_SIZE);
       } else if (ex.dir === "down") {
-        ctx.fillRect(ex.spawnX - 50, ROOM_ROWS * TILE_SIZE - 10, 100, 10);
+        const g = ctx.createLinearGradient(0, worldH - 40, 0, worldH);
+        g.addColorStop(0, "rgba(251, 191, 36, 0)");
+        g.addColorStop(1, accentColor);
+        ctx.globalAlpha = 0.28 + pulse * 0.22;
+        ctx.fillStyle = g;
+        ctx.fillRect(ex.spawnX - 60, worldH - 40, 120, 40);
+
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = "#fef08a";
+        ctx.font = "bold 16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("▼", ex.spawnX, worldH - 10 + drift * 0.4);
       } else if (ex.dir === "up") {
-        ctx.fillRect(ex.spawnX - 50, 0, 100, 10);
+        const g = ctx.createLinearGradient(0, 0, 0, 40);
+        g.addColorStop(0, accentColor);
+        g.addColorStop(1, "rgba(251, 191, 36, 0)");
+        ctx.globalAlpha = 0.28 + pulse * 0.22;
+        ctx.fillStyle = g;
+        ctx.fillRect(ex.spawnX - 60, 0, 120, 40);
+
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = "#fef08a";
+        ctx.font = "bold 16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("▲", ex.spawnX, 24 - drift * 0.4);
       }
     }
     ctx.restore();

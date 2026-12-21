@@ -420,7 +420,22 @@ export class MetroidvaniaEngine {
 
   public getTile(col: number, row: number): string {
     const room = this.getRoom();
-    if (row < 0 || row >= ROOM_ROWS || col < 0 || col >= room.cols) return "#";
+    if (col >= room.cols) {
+      if (row >= 0 && row < ROOM_ROWS && room.grid[row][room.cols - 1] === ".") return ".";
+      return "#";
+    }
+    if (col < 0) {
+      if (row >= 0 && row < ROOM_ROWS && room.grid[row][0] === ".") return ".";
+      return "#";
+    }
+    if (row < 0) {
+      if (col >= 0 && col < room.cols && room.grid[0][col] === ".") return ".";
+      return "#";
+    }
+    if (row >= ROOM_ROWS) {
+      if (col >= 0 && col < room.cols && room.grid[ROOM_ROWS - 1][col] === ".") return ".";
+      return "#";
+    }
     const ch = room.grid[row][col];
     if ((ch === "B" || ch === "C") && this.progress.brokenTiles.includes(`${room.id}:${col}:${row}`)) {
       return ".";
@@ -3229,20 +3244,23 @@ export class MetroidvaniaEngine {
 
     for (const p of this.players) {
       if (!p.active || p.downed) continue;
+      const bodyRow = Math.max(0, Math.min(ROOM_ROWS - 1, Math.floor((p.y - 20) / TILE_SIZE)));
+      const bodyCol = Math.max(0, Math.min(room.cols - 1, Math.floor(p.x / TILE_SIZE)));
+
       for (const ex of room.exits) {
-        if (ex.dir === "right" && p.x > maxW - 14) {
+        if (ex.dir === "right" && p.x >= maxW - 18 && room.grid[bodyRow]?.[room.cols - 1] === ".") {
           this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
           return;
         }
-        if (ex.dir === "left" && p.x < 14) {
+        if (ex.dir === "left" && p.x <= 18 && room.grid[bodyRow]?.[0] === ".") {
           this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
           return;
         }
-        if (ex.dir === "down" && p.y > maxH - 8) {
+        if (ex.dir === "down" && p.y >= maxH - 12 && room.grid[ROOM_ROWS - 1]?.[bodyCol] === ".") {
           this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
           return;
         }
-        if (ex.dir === "up" && p.y < 36) {
+        if (ex.dir === "up" && p.y <= 56 && room.grid[0]?.[bodyCol] === ".") {
           this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
           return;
         }
