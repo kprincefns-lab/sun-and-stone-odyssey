@@ -88,8 +88,22 @@ async function run() {
   await holdKey(p1, "KeyD", 420);
   await holdKey(p2, "KeyD", 320);
 
+  // Brief poise invuln during 3-hit showcase so enemy contact knockback doesn't randomly lift P1 mid-combo
+  await p1.evaluate(() => {
+    window.__SUN_STONE__.engine.players[0].invulnTimer = 2.0;
+    window.__SUN_STONE__.engine.players[0].onGround = true;
+    window.__SUN_STONE__.engine.players[0].vy = 0;
+  });
+
   // Tap Attack in rhythm 3 times to chain COMBO_1 -> COMBO_2 -> COMBO_3
   for (let hit = 1; hit <= 3; hit++) {
+    if (hit > 1) {
+      for (let w = 0; w < 22; w++) {
+        const cd = await p1.evaluate(() => window.__SUN_STONE__.engine.players[0].atkCooldown);
+        if (cd <= 0.01) break;
+        await sleep(22);
+      }
+    }
     if (hit === 2) {
       // Have P2 charge & attack simultaneously beside P1!
       p2.keyboard.down("KeyD");
@@ -107,9 +121,6 @@ async function run() {
       await p2.keyboard.up("KeyJ");
       await p2.keyboard.up("KeyD");
       console.log("   Saved qa/coop_rig_combat.png");
-    } else {
-      // Wait just past weapon cooldown (~280ms) while staying inside 720ms combo window
-      await sleep(305);
     }
   }
 

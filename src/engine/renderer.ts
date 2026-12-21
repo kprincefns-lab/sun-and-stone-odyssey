@@ -1,6 +1,8 @@
 import { BIOMES, ROOM_ROWS, TILE_SIZE } from "@/data/worldMap";
 import { ARTIFACTS } from "@/data/artifactsLore";
 import { AFFIX_META, RARITY_COLORS, WEAPONS } from "@/data/weapons";
+import { soundEngine } from "./audio";
+import { SilksongAtmosphere } from "./atmosphere";
 import { CapeClothChain, P1_CAPE_STYLE, P2_CAPE_STYLE } from "./clothPhysics";
 import {
   drawEnemyCutoutRig,
@@ -17,21 +19,14 @@ import {
   solveSkeletonFK,
 } from "./skeletonRig";
 import type { MetroidvaniaEngine } from "./simulation";
+import { SeamlessTileRenderer, getAllLevelArtUrls } from "./tileRenderer";
 import type { EnemyState, PlayerState } from "./types";
-
-interface AmbientMote {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  size: number;
-  phase: number;
-}
 
 export class MetroidvaniaRenderer {
   private images = new Map<string, HTMLImageElement>();
-  private motes: AmbientMote[] = [];
   private time = 0;
+  private tileRenderer = new SeamlessTileRenderer();
+  private atmosphere = new SilksongAtmosphere();
   private rigs: [HeroRigInstance, HeroRigInstance] = [
     new HeroRigInstance("p1"),
     new HeroRigInstance("p2"),
@@ -39,16 +34,6 @@ export class MetroidvaniaRenderer {
   private enemyRuntimes = new Map<string, EnemyRigRuntime>();
 
   constructor() {
-    for (let i = 0; i < 42; i++) {
-      this.motes.push({
-        x: Math.random() * 1400,
-        y: Math.random() * 680,
-        vx: (Math.random() - 0.5) * 28,
-        vy: -12 - Math.random() * 24,
-        size: 1.5 + Math.random() * 3,
-        phase: Math.random() * Math.PI * 2,
-      });
-    }
     if (typeof window !== "undefined") {
       this.preloadAll();
     }
@@ -75,8 +60,8 @@ export class MetroidvaniaRenderer {
       "/assets/prop_grapple.png",
       ...getAllRigImageUrls(),
       ...getAllEnemyRigImageUrls(),
+      ...getAllLevelArtUrls(),
       ...Object.values(BIOMES).map((b) => b.bgImage),
-      ...Object.values(BIOMES).map((b) => b.tileImage),
       ...ARTIFACTS.map((a) => a.icon),
     ];
     for (const u of urls) this.getImg(u);
@@ -133,7 +118,7 @@ export class MetroidvaniaRenderer {
       shakeY = (Math.random() - 0.5) * 2 * engine.shakeIntensity;
     }
 
-    // 1. Draw Parallax Background (Screen Space)
+    // 1. Draw Painterly Parallax Background (Screen Space)
     ctx.save();
     ctx.fillStyle = "#0b0d17";
     ctx.fillRect(0, 0, canvasW, canvasH);
@@ -150,11 +135,11 @@ export class MetroidvaniaRenderer {
       const by = -(drawH - canvasH) * 0.45;
       ctx.drawImage(bgImg, bx, by, drawW, drawH);
 
-      // Subtle atmospheric scrim so foreground silhouettes pop with Dead Cells contrast
+      // Subtle atmospheric scrim so foreground silhouettes pop with Silksong/Dead Cells contrast
       const grad = ctx.createLinearGradient(0, 0, 0, canvasH);
-      grad.addColorStop(0, "rgba(7, 9, 18, 0.30)");
-      grad.addColorStop(0.55, "rgba(7, 9, 18, 0.22)");
-      grad.addColorStop(1, "rgba(7, 9, 18, 0.55)");
+      grad.addColorStop(0, "rgba(7, 9, 18, 0.28)");
+      grad.addColorStop(0.55, "rgba(7, 9, 18, 0.20)");
+      grad.addColorStop(1, "rgba(7, 9, 18, 0.52)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, canvasW, canvasH);
     }
@@ -166,19 +151,29 @@ export class MetroidvaniaRenderer {
     }
     ctx.restore();
 
+    // Update interactive bending foliage, destructible pots & biome particles
+    this.atmosphere.update(engine, Math.max(dt, 1 / 120), (px, py) => {
+      engine.spawnBurst(px, py, "#d97706", 12);
+      soundEngine.playSfx("pot_break", 0.58);
+    });
+
     // 2. Enter World Camera Transform
     ctx.save();
     ctx.scale(scale, scale);
     ctx.translate(-Math.round(engine.cameraX + shakeX), -Math.round(engine.cameraY + shakeY));
 
-    // Ambient biome motes in world space
-    this.drawAmbientMotes(ctx, biome.particleStyle, biome.particleColor, worldW, worldH, dt);
+    // 2b. Soft diagonal sunbeams / god-rays behind architecture
+    this.atmosphere.drawGodRays(ctx, engine, room.biome, this.time);
 
-    // 3. Draw Tileset
-    this.drawTiles(ctx, engine, biome.tileImage, biome.accentColor);
+    // 3a. Darkened mid-ground architectural anchors (pillars, arches, chains) behind elevated platforms
+    this.tileRenderer.drawPlatformAnchors(ctx, engine, room.biome, this.time, (s) => this.getImg(s));
 
-    // 4. Draw Exit Guides
+    // 3b. Seamless auto-tiled organic terrain + ornate biome platforms + hand-crafted spikes
+    this.tileRenderer.drawTerrainAndProps(ctx, engine, room.biome, this.time, (s) => this.getImg(s));
+
+    // 4. Draw Exit Guides & Living Environmental Props (bending ferns, clay pots, braziers, lanterns)
     this.drawExitMarkers(ctx, engine, biome.accentColor);
+    this.atmosphere.drawInteractiveProps(ctx, this.time, (s) => this.getImg(s));
 
     // 5. Draw Interactive World Props (Shrine, Tablet, Chests, Grapple Rings, Relics, Artifacts, Drops)
     this.drawWorldProps(ctx, engine, focusP);
@@ -206,6 +201,9 @@ export class MetroidvaniaRenderer {
       if (p.active) this.drawPlayer(ctx, p, engine.players[1].active, dt);
     }
 
+    // 7b. Warm additive brazier/lantern light pools cast onto stone & heroes' capes + drifting petals/spores/rain
+    this.atmosphere.drawWarmLightsAndParticles(ctx, this.time);
+
     // 8. Draw Slash Arcs, Projectiles & Particles
     this.drawSlashArcs(ctx, engine);
     this.drawProjectiles(ctx, engine);
@@ -215,155 +213,21 @@ export class MetroidvaniaRenderer {
 
     ctx.restore();
 
-    // 9. Room transition flash
+    // 9. Silksong Foreground Parallax Layer (1.22x camera speed, extreme top/bottom edges only)
+    this.atmosphere.drawForegroundParallax(
+      ctx,
+      canvasW,
+      canvasH,
+      engine.cameraX,
+      room.biome,
+      this.time,
+      (s) => this.getImg(s)
+    );
+
+    // 10. Room transition flash
     if (engine.roomTransitionFlash > 0) {
       ctx.fillStyle = `rgba(10, 12, 22, ${engine.roomTransitionFlash * 2.8})`;
       ctx.fillRect(0, 0, canvasW, canvasH);
-    }
-  }
-
-  private drawAmbientMotes(
-    ctx: CanvasRenderingContext2D,
-    style: string,
-    color: string,
-    worldW: number,
-    worldH: number,
-    dt: number
-  ) {
-    ctx.save();
-    for (const m of this.motes) {
-      m.phase += dt * 2.5;
-      if (style === "storm") {
-        m.x -= 160 * dt;
-        m.y += 420 * dt;
-      } else {
-        m.x += (m.vx + Math.sin(m.phase) * 14) * dt;
-        m.y += m.vy * dt;
-      }
-      if (m.x < 0) m.x += worldW;
-      if (m.x > worldW) m.x -= worldW;
-      if (m.y < 0) m.y += worldH;
-      if (m.y > worldH) m.y -= worldH;
-
-      const alpha = 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(m.phase));
-      ctx.globalAlpha = alpha;
-      if (style === "storm") {
-        ctx.strokeStyle = "rgba(186, 230, 253, 0.55)";
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(m.x, m.y);
-        ctx.lineTo(m.x - 5, m.y + 16);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
-  }
-
-  private drawTiles(
-    ctx: CanvasRenderingContext2D,
-    engine: MetroidvaniaEngine,
-    tileUrl: string,
-    accentColor: string
-  ) {
-    const room = engine.getRoom();
-    const tileImg = this.getImg(tileUrl);
-    const hasRadar = engine.hasPerk("secret_radar");
-
-    for (let r = 0; r < ROOM_ROWS; r++) {
-      for (let c = 0; c < room.cols; c++) {
-        const ch = engine.getTile(c, r);
-        if (ch === ".") continue;
-        const x = c * TILE_SIZE;
-        const y = r * TILE_SIZE;
-
-        if (ch === "#" || ch === "B" || ch === "C") {
-          if (tileImg) {
-            ctx.drawImage(tileImg, x, y, TILE_SIZE, TILE_SIZE);
-          } else {
-            ctx.fillStyle = "#334155";
-            ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-          }
-
-          // Dark architectural bevel for crisp Dead Cells separation
-          ctx.strokeStyle = "rgba(5, 7, 14, 0.72)";
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x + 0.5, y + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
-
-          // Top rim highlight if air above
-          if (r > 0 && engine.getTile(c, r - 1) === ".") {
-            ctx.fillStyle = accentColor;
-            ctx.globalAlpha = 0.55;
-            ctx.fillRect(x, y, TILE_SIZE, 3);
-            ctx.globalAlpha = 1;
-          }
-
-          // Breakable secret wall ('B') cracks + shimmer
-          if (ch === "B") {
-            ctx.save();
-            ctx.strokeStyle = hasRadar ? "#fde047" : "rgba(251, 191, 36, 0.7)";
-            ctx.lineWidth = hasRadar ? 2.5 : 1.8;
-            ctx.beginPath();
-            ctx.moveTo(x + 8, y + 6);
-            ctx.lineTo(x + 20, y + 18);
-            ctx.lineTo(x + 14, y + 32);
-            ctx.moveTo(x + 20, y + 18);
-            ctx.lineTo(x + 33, y + 25);
-            ctx.stroke();
-            if (hasRadar) {
-              ctx.fillStyle = `rgba(253, 224, 71, ${0.18 + 0.14 * Math.sin(this.time * 5)})`;
-              ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-            }
-            ctx.restore();
-          }
-
-          // Cracked Sun-Slam floor ('C')
-          if (ch === "C") {
-            ctx.save();
-            ctx.fillStyle = `rgba(245, 158, 11, ${0.22 + 0.15 * Math.sin(this.time * 6)})`;
-            ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
-            ctx.strokeStyle = "#fde047";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.moveTo(x + 4, y + 10);
-            ctx.lineTo(x + 19, y + 22);
-            ctx.lineTo(x + 36, y + 12);
-            ctx.stroke();
-            ctx.restore();
-          }
-        } else if (ch === "=") {
-          // Thin pass-through chinampa / timber / carved stone ledge
-          ctx.fillStyle = "#1e293b";
-          ctx.fillRect(x, y, TILE_SIZE, 11);
-          ctx.fillStyle = accentColor;
-          ctx.fillRect(x, y, TILE_SIZE, 3.5);
-          ctx.strokeStyle = "rgba(0,0,0,0.75)";
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(x + 0.5, y + 0.5, TILE_SIZE - 1, 10);
-        } else if (ch === "^") {
-          // Razor obsidian/iron spikes (pogo-able!)
-          ctx.save();
-          ctx.fillStyle = "#0f172a";
-          ctx.strokeStyle = "#e2e8f0";
-          ctx.lineWidth = 1.4;
-          for (let s = 0; s < 3; s++) {
-            const sx = x + s * (TILE_SIZE / 3);
-            const sw = TILE_SIZE / 3;
-            ctx.beginPath();
-            ctx.moveTo(sx + 1, y + TILE_SIZE);
-            ctx.lineTo(sx + sw / 2, y + 14);
-            ctx.lineTo(sx + sw - 1, y + TILE_SIZE);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-      }
     }
   }
 

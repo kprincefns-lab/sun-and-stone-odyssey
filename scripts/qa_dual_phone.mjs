@@ -164,6 +164,7 @@ async function run() {
     eng.players[0].y = 280;
     eng.players[0].vx = 0;
     eng.players[0].facing = 1;
+    eng.players[0].invulnTimer = 1.5;
   });
   await sleep(120);
   // Strike to shatter breakable stucco wall ('B')!

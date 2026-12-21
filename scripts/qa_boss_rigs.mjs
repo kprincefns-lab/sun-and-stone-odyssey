@@ -208,10 +208,17 @@ async function run() {
   const p2Combos = new Set();
 
   for (let hit = 1; hit <= 3; hit++) {
+    if (hit > 1) {
+      for (let w = 0; w < 22; w++) {
+        const cd = await p1.evaluate(() => window.__SUN_STONE__.engine.players[1].atkCooldown);
+        if (cd <= 0.01) break;
+        await sleep(22);
+      }
+    }
     await p2.keyboard.down("KeyJ");
-    await sleep(55);
+    await sleep(60);
     await p2.keyboard.up("KeyJ");
-    await sleep(75);
+    await sleep(95);
     const st = await p1.evaluate(() => ({
       p2Combo: window.__SUN_STONE__.engine.players[1].comboStep,
       p2Anim: window.__SUN_STONE__.engine.players[1].animState,
@@ -224,8 +231,6 @@ async function run() {
       // Capture dramatic live 2P boss fight screenshot mid-COMBO_3 finisher!
       await p1.screenshot({ path: path.join(QA_DIR, "coop_boss_combat.png") });
       console.log("   Saved qa/coop_boss_combat.png");
-    } else {
-      await sleep(225);
     }
   }
 

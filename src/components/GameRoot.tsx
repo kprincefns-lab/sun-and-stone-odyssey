@@ -62,6 +62,7 @@ declare global {
       engine: MetroidvaniaEngine;
       renderer: MetroidvaniaRenderer;
       coop: CoopManager;
+      soundManager: typeof soundEngine;
       getState: () => {
         roomId: string;
         coopRole: string;
@@ -122,7 +123,8 @@ export function GameRoot() {
   });
 
   const [started, setStarted] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [audioSettings, setAudioSettings] = useState(() => soundEngine.getSettings());
+  const [audioOpen, setAudioOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexTab, setCodexTab] = useState<"artifacts" | "lore" | "weapons">("artifacts");
@@ -171,10 +173,26 @@ export function GameRoot() {
     soundEngine.unlock();
     const eng = engineRef.current;
     if (eng) {
-      const biome = BIOMES[eng.getRoom().biome];
-      soundEngine.playBgm(biome.bgmTrack);
+      eng.updateDynamicBiomeAudio();
     }
   }, []);
+
+  // Auto-unlock AudioContext on first user pointerdown/touchstart (iOS Safari & Android Chrome safe)
+  useEffect(() => {
+    const unsub = soundEngine.onSettingsChange((s) => setAudioSettings(s));
+    const onFirstGesture = () => {
+      unlockAudio();
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("touchstart", onFirstGesture);
+    };
+    window.addEventListener("pointerdown", onFirstGesture, { passive: true });
+    window.addEventListener("touchstart", onFirstGesture, { passive: true });
+    return () => {
+      unsub();
+      window.removeEventListener("pointerdown", onFirstGesture);
+      window.removeEventListener("touchstart", onFirstGesture);
+    };
+  }, [unlockAudio]);
 
   // Detect iOS Safari non-standalone for fullscreen tip
   useEffect(() => {
@@ -261,6 +279,7 @@ export function GameRoot() {
       engine,
       renderer,
       coop,
+      soundManager: soundEngine,
       getState: () => ({
         roomId: engine.roomId,
         coopRole: coop.role,
@@ -817,18 +836,92 @@ export function GameRoot() {
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                const next = !muted;
-                setMuted(next);
-                soundEngine.setMuted(next);
-              }}
-              aria-label="Toggle Mute"
-              className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
-            >
-              {muted ? <VolumeX className="h-3.5 w-3.5 text-rose-400" /> : <Volume2 className="h-3.5 w-3.5 text-amber-300" />}
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                data-testid="btn-audio-settings"
+                onClick={() => {
+                  unlockAudio();
+                  setAudioOpen((v) => !v);
+                }}
+                aria-label="Audio Settings"
+                title="Music, Ambience & SFX Mixer"
+                className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
+              >
+                {audioSettings.muted ? (
+                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                ) : (
+                  <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+                )}
+              </button>
+
+              {audioOpen && (
+                <div
+                  data-testid="audio-mixer-popover"
+                  className="absolute right-0 top-10 z-50 w-52 rounded-2xl border border-amber-400/40 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[10px] font-black tracking-wider text-amber-300">AUDIO MIXER</span>
+                    <button
+                      type="button"
+                      onClick={() => soundEngine.setMuted(!audioSettings.muted)}
+                      className={`rounded-lg px-2 py-0.5 text-[10px] font-black ${
+                        audioSettings.muted
+                          ? "bg-rose-500/20 text-rose-300 border border-rose-400/40"
+                          : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                      }`}
+                    >
+                      {audioSettings.muted ? "MUTED" : "LIVE"}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 text-[10px] text-slate-200">
+                    <label className="block">
+                      <div className="mb-0.5 flex justify-between font-bold">
+                        <span>Music</span>
+                        <span className="text-amber-300">{Math.round(audioSettings.musicVol * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(audioSettings.musicVol * 100)}
+                        onChange={(e) => soundEngine.updateSettings({ musicVol: Number(e.target.value) / 100 })}
+                        className="h-1.5 w-full accent-amber-400"
+                      />
+                    </label>
+                    <label className="block">
+                      <div className="mb-0.5 flex justify-between font-bold">
+                        <span>Ambience</span>
+                        <span className="text-teal-300">{Math.round(audioSettings.ambienceVol * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(audioSettings.ambienceVol * 100)}
+                        onChange={(e) => soundEngine.updateSettings({ ambienceVol: Number(e.target.value) / 100 })}
+                        className="h-1.5 w-full accent-teal-400"
+                      />
+                    </label>
+                    <label className="block">
+                      <div className="mb-0.5 flex justify-between font-bold">
+                        <span>Combat SFX</span>
+                        <span className="text-sky-300">{Math.round(audioSettings.sfxVol * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(audioSettings.sfxVol * 100)}
+                        onChange={(e) => soundEngine.updateSettings({ sfxVol: Number(e.target.value) / 100 })}
+                        className="h-1.5 w-full accent-sky-400"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
       )}

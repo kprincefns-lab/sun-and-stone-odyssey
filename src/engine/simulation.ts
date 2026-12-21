@@ -381,11 +381,31 @@ export class MetroidvaniaEngine {
     this.checkRoomExits();
     this.checkBothDowned();
 
+    if (this.tick % 20 === 0) {
+      this.updateDynamicBiomeAudio();
+    }
+
     this.saveCooldown -= dt;
     if (this.saveCooldown <= 0) {
       this.saveCooldown = 4.0;
       this.persistNow();
     }
+  }
+
+  public updateDynamicBiomeAudio() {
+    const room = this.getRoom();
+    const hasLiveBoss = this.enemies.some((e) => e.isBoss && !e.dead);
+    if (hasLiveBoss) {
+      soundEngine.setBiomeAudio(room.biome, "boss");
+      return;
+    }
+    const activePlayers = this.players.filter((p) => p.active && !p.downed);
+    const inCombat = this.enemies.some((e) => {
+      if (e.dead) return false;
+      if (e.state === "telegraph" || e.state === "attack" || e.state === "stunned") return true;
+      return activePlayers.some((p) => Math.hypot(p.x - e.x, p.y - e.y) < 360);
+    });
+    soundEngine.setBiomeAudio(room.biome, inCombat ? "combat" : "explore");
   }
 
   private stepVisualsOnly(dt: number) {
@@ -719,6 +739,7 @@ export class MetroidvaniaEngine {
     }
 
     const wasOnGround = p.onGround;
+    const preLandVy = p.vy;
     this.moveAndCollidePlayer(p, dt);
 
     if (p.onGround) {
@@ -731,17 +752,22 @@ export class MetroidvaniaEngine {
         if (p.slamActive) {
           p.slamActive = false;
           this.triggerSunSlamImpact(p);
+        } else if (preLandVy > 140) {
+          soundEngine.playSfx("land_stone", Math.min(0.62, 0.28 + preLandVy / 1400));
         }
       }
       if (Math.abs(p.vx) > 40) {
         p.runCycle += dt * 12.5;
-        // Sync ground dust puffs precisely to foot-strike phase!
+        // Sync ground dust puffs & crisp stone footsteps precisely to foot-strike phase!
         const curSin = Math.sin(p.runCycle);
         if ((p.prevFootSin < 0 && curSin >= 0) || (p.prevFootSin > 0 && curSin <= 0)) {
           this.spawnDust(p.x - p.facing * 6, p.y, 3);
+          soundEngine.playSfx("footstep_stone", 0.34);
         }
         p.prevFootSin = curSin;
       }
+    } else if (p.onWall !== 0 && p.vy > 45 && this.tick % 16 === 0) {
+      soundEngine.playSfx("wall_slide", 0.24);
     }
 
     // Combat: Primary Melee Attack (3-hit ground combo + Downward Aerial Pogo-Strike!)
@@ -1027,7 +1053,17 @@ export class MetroidvaniaEngine {
       p.atkCooldown = weapon.cooldown;
     }
 
-    soundEngine.playSfx(isFinisher ? "slam" : "slash", isFinisher ? 0.65 : 0.55);
+    const slashSfx =
+      isFinisher
+        ? "slash_heavy"
+        : weapon.id === "jade_daggers"
+          ? "slash_dagger"
+          : weapon.id === "zulu_iklwa"
+            ? "slash_spear"
+            : weapon.id === "shango_oshe" || weapon.id === "benin_halberd" || weapon.id === "lalibela_glaive"
+              ? "slash_heavy"
+              : "slash_macuahuitl";
+    soundEngine.playSfx(slashSfx, isFinisher ? 0.72 : 0.56);
 
     const cx = p.x + (dir === "front" ? p.facing * (weapon.range * (isFinisher ? 0.58 : 0.48)) : 0);
     const cy = p.y - 28 + (dir === "down" ? 34 : dir === "up" ? -34 : 0);
@@ -1116,7 +1152,7 @@ export class MetroidvaniaEngine {
       p.dashCooldown = 0;
       p.squashX = 0.8;
       p.squashY = 1.25;
-      soundEngine.playSfx("jump", 0.55);
+      soundEngine.playSfx("pogo_ping", 0.68);
       this.spawnBurst(p.x, p.y + 4, "#fde047", 10);
     }
   }
@@ -1303,7 +1339,8 @@ export class MetroidvaniaEngine {
         if (!this.progress.defeatedBosses.includes(e.id)) {
           this.progress.defeatedBosses.push(e.id);
         }
-        soundEngine.playSfx("artifact", 0.85);
+        soundEngine.playSfx("boss_shatter", 0.9);
+        soundEngine.playSfx("artifact", 0.8);
         this.pushToast({
           kind: "boss",
           title: `${e.bossTitle ?? "GUARDIAN"} DEFEATED`,
@@ -1703,6 +1740,11 @@ export class MetroidvaniaEngine {
             e.activeMoveId = activeMove.id;
             e.activeMoveKind = activeMove.kind;
             e.attackKind = activeMove.kind === "ranged_burst" ? "ranged" : "melee";
+            if (activeMove.telegraph === "unparryable") {
+              soundEngine.playSfx("telegraph_red", e.isBoss ? 0.65 : 0.44);
+            } else if (activeMove.telegraph === "parryable") {
+              soundEngine.playSfx("telegraph_gold", e.isBoss ? 0.58 : 0.36);
+            }
           } else {
             const moveSpd = (e.isBoss ? 155 : 130) * slowed * phase2Spd;
             e.animPhase = "MOVE";
@@ -2088,8 +2130,9 @@ export class MetroidvaniaEngine {
     this.roomId = snap.roomId;
     if (changedRoom) {
       this.roomTransitionFlash = 0.22;
-      const biome = BIOMES[snap.biome];
-      soundEngine.playBgm(snap.activeBoss ? "sanctum_boss" : biome.bgmTrack);
+      soundEngine.setBiomeAudio(snap.biome, snap.activeBoss ? "boss" : "explore");
+    } else if (snap.tick % 20 === 0) {
+      this.updateDynamicBiomeAudio();
     }
 
     // Smoothly blend positions on guest for responsive 60fps display
