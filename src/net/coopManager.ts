@@ -118,11 +118,20 @@ export class CoopManager {
           this.stopRelayLoop();
           this.emitStatus("Player 2 connected via WebRTC P2P!");
           this.onPeerConnectChange(true);
+          if (this.latestSnapshotToSend) {
+            try {
+              connection.send({ type: "snap", payload: this.latestSnapshotToSend });
+            } catch {}
+          }
         });
         connection.on("data", (raw) => {
           const msg = raw as { type?: string; payload?: PlayerInput };
           if (msg?.type === "input" && msg.payload) {
             this.onGuestInput(msg.payload);
+          } else if (msg?.type === "ready" && this.latestSnapshotToSend) {
+            try {
+              connection.send({ type: "snap", payload: this.latestSnapshotToSend });
+            } catch {}
           }
         });
         connection.on("close", () => {
@@ -232,29 +241,36 @@ export class CoopManager {
 
       peer.on("open", () => {
         const targetId = `sunstone-v1-${code.toLowerCase()}`;
-        const connection = peer.connect(targetId, { reliable: false });
+        const connection = peer.connect(targetId, { reliable: true });
         this.conn = connection;
 
         connection.on("open", () => {
           this.connected = true;
-          this.transport = "webrtc";
-          this.stopRelayLoop();
-          this.emitStatus(`Connected to ${code} via WebRTC P2P!`);
-          this.onPeerConnectChange(true);
+          // Send ready handshake; wait for first WebRTC snapshot before stopping relay so no split-brain can occur!
+          try {
+            connection.send({ type: "ready" });
+          } catch {}
         });
 
         connection.on("data", (raw) => {
           const msg = raw as { type?: string; payload?: WorldSnapshot };
           if (msg?.type === "snap" && msg.payload) {
+            if (this.transport !== "webrtc") {
+              this.connected = true;
+              this.transport = "webrtc";
+              this.stopRelayLoop();
+              this.emitStatus(`Connected to ${code} via WebRTC P2P!`);
+              this.onPeerConnectChange(true);
+            }
             this.onSnapshot(msg.payload);
           }
         });
 
         connection.on("close", () => {
           if (this.transport === "webrtc") {
-            this.connected = false;
-            this.onPeerConnectChange(false);
-            this.emitStatus("Disconnected from Host.");
+            this.transport = "relay";
+            this.startGuestRelayLoop();
+            this.emitStatus("Reconnecting via Live Sync...");
           }
         });
       });
@@ -308,7 +324,7 @@ export class CoopManager {
 
   public sendSnapshot(snap: WorldSnapshot) {
     this.latestSnapshotToSend = snap;
-    if (this.role === "host" && this.transport === "webrtc" && this.conn?.open) {
+    if (this.role === "host" && this.conn?.open) {
       try {
         this.conn.send({ type: "snap", payload: snap });
       } catch {}

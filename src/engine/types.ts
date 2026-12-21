@@ -1,5 +1,6 @@
 import type { BiomeId, EnemyKind, RelicId } from "@/data/worldMap";
 import type { ElementAffix, WeaponRarity } from "@/data/weapons";
+import type { EnemyAnimPhase, EnemyAttackMove, TelegraphType } from "./enemyAnimations";
 import type { AnimState, BonePose } from "./playerAnimations";
 
 export type PingKind = "secret" | "loot" | "heal" | "boss";
@@ -138,6 +139,15 @@ export interface EnemyState {
   stateTimer: number;
   telegraphMax: number;
   attackKind: "melee" | "ranged" | "leap" | "nova";
+  animPhase: EnemyAnimPhase;
+  phaseProgress: number;
+  phaseDuration: number;
+  telegraphType: TelegraphType;
+  activeMoveId?: string;
+  activeMoveKind?: EnemyAttackMove["kind"];
+  moveIndex?: number;
+  attackHitDealt?: boolean;
+  bossPhase: 1 | 2;
   hurtFlash: number;
   statuses: StatusEffect[];
   patrolOriginX: number;

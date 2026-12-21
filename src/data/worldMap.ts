@@ -16,8 +16,11 @@ export type EnemyKind =
   | "cenote_stalker"
   | "granite_sentinel"
   | "bronze_leopard"
+  | "sand_wraith"
+  | "inkanyamba"
   | "boss_jaguar"
   | "boss_serpent"
+  | "boss_sentinel"
   | "boss_lion"
   | "boss_leopard"
   | "boss_eclipse";
@@ -417,7 +420,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
         x: tx(20),
         y: ty(14),
         isBoss: true,
-        bossTitle: "OBSIDIAN JAGUAR WARDEN",
+        bossTitle: "TEZCATLIPOCA'S OBSIDIAN AVATAR",
       },
     ],
   },
@@ -558,7 +561,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
         x: tx(20),
         y: ty(9),
         isBoss: true,
-        bossTitle: "FEATHERED CENOTE SERPENT",
+        bossTitle: "CAMAZOTZ, LORD OF XIBALBA",
       },
     ],
   },
@@ -602,7 +605,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
     loreTablet: { loreId: "lore_07", x: tx(9), y: ty(14) },
     enemies: [
       { id: "e_za_1", kind: "granite_sentinel", x: tx(19), y: ty(14) },
-      { id: "e_za_2", kind: "bronze_leopard", x: tx(23), y: ty(11) },
+      { id: "e_za_2", kind: "inkanyamba", x: tx(22), y: ty(9) },
     ],
   },
 
@@ -648,7 +651,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
     loreTablet: { loreId: "lore_08", x: tx(5), y: ty(14) },
     enemies: [
       { id: "e_ze_1", kind: "granite_sentinel", x: tx(14), y: ty(9) },
-      { id: "e_ze_2", kind: "cenote_stalker", x: tx(24), y: ty(14) },
+      { id: "e_ze_2", kind: "inkanyamba", x: tx(23), y: ty(10) },
     ],
   },
 
@@ -691,8 +694,14 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
     artifacts: [],
     loreTablet: { loreId: "lore_09", x: tx(4), y: ty(14) },
     enemies: [
-      { id: "e_zw_1", kind: "granite_sentinel", x: tx(14), y: ty(14) },
-      { id: "e_zw_2", kind: "bronze_leopard", x: tx(23), y: ty(14) },
+      {
+        id: "boss_stone_sentinel",
+        kind: "boss_sentinel",
+        x: tx(21),
+        y: ty(14),
+        isBoss: true,
+        bossTitle: "THE STONE-WALL SENTINEL",
+      },
     ],
   },
 
@@ -735,8 +744,8 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
     artifacts: [],
     loreTablet: { loreId: "lore_10", x: tx(8), y: ty(14) },
     enemies: [
-      { id: "e_md_1", kind: "granite_sentinel", x: tx(15), y: ty(8) },
-      { id: "e_md_2", kind: "bronze_leopard", x: tx(22), y: ty(14) },
+      { id: "e_md_1", kind: "sand_wraith", x: tx(15), y: ty(8) },
+      { id: "e_md_2", kind: "sand_wraith", x: tx(22), y: ty(14) },
     ],
   },
 
@@ -817,7 +826,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
         x: tx(22),
         y: ty(14),
         isBoss: true,
-        bossTitle: "APEDEMAK LION-COLOSSUS",
+        bossTitle: "APEDEMAK, LION-HEADED WAR GOD",
       },
     ],
   },
@@ -864,7 +873,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
     loreTablet: { loreId: "lore_13", x: tx(8), y: ty(14) },
     enemies: [
       { id: "e_br_1", kind: "bronze_leopard", x: tx(20), y: ty(14) },
-      { id: "e_br_2", kind: "granite_sentinel", x: tx(22), y: ty(11) },
+      { id: "e_br_2", kind: "inkanyamba", x: tx(22), y: ty(9) },
     ],
   },
 
@@ -952,7 +961,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
         x: tx(19),
         y: ty(14),
         isBoss: true,
-        bossTitle: "STORM-FORGED LEOPARD WARDEN",
+        bossTitle: "THE OBA'S IRON COLOSSUS",
       },
     ],
   },

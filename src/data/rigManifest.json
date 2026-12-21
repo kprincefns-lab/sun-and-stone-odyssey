@@ -434,5 +434,1661 @@
       "gripY": 0.5,
       "style": "ranged"
     }
+  },
+  "enemyRigs": {
+    "tezcatlipoca": {
+      "id": "tezcatlipoca",
+      "category": "bosses",
+      "archetype": "humanoid",
+      "geometry": {
+        "pelvisHeight": 46.24,
+        "neckOffset": [
+          1.36,
+          -32.64
+        ],
+        "capeAnchor": [
+          -7.48,
+          -28.56
+        ],
+        "shoulderFront": [
+          -4.76,
+          -26.52
+        ],
+        "shoulderBack": [
+          7.48,
+          -26.52
+        ],
+        "hipFront": [
+          -2.72,
+          -1.36
+        ],
+        "hipBack": [
+          4.08,
+          -1.36
+        ],
+        "upperArmLen": 17.68,
+        "forearmLen": 18.36,
+        "thighLen": 20.4,
+        "shinLen": 25.16
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/head.png",
+          "naturalW": 193,
+          "naturalH": 196,
+          "drawW": 34.82,
+          "drawH": 35.36,
+          "pivotX": 0.62,
+          "pivotY": 0.85
+        },
+        "torso": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/torso.png",
+          "naturalW": 162,
+          "naturalH": 196,
+          "drawW": 32.6,
+          "drawH": 39.44,
+          "pivotX": 0.5,
+          "pivotY": 0.86
+        },
+        "offhand_shield": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/offhand_shield.png",
+          "naturalW": 191,
+          "naturalH": 196,
+          "drawW": 37.11,
+          "drawH": 38.08,
+          "pivotX": 0.48,
+          "pivotY": 0.5
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/upper_arm_front.png",
+          "naturalW": 98,
+          "naturalH": 196,
+          "drawW": 13.26,
+          "drawH": 26.52,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/forearm_front.png",
+          "naturalW": 92,
+          "naturalH": 196,
+          "drawW": 11.81,
+          "drawH": 25.16,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/thigh_front.png",
+          "naturalW": 91,
+          "naturalH": 196,
+          "drawW": 13.26,
+          "drawH": 28.56,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/shin_front.png",
+          "naturalW": 104,
+          "naturalH": 196,
+          "drawW": 16.24,
+          "drawH": 30.6,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/upper_arm_back.png",
+          "naturalW": 80,
+          "naturalH": 196,
+          "drawW": 10.82,
+          "drawH": 26.52,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "weapon": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/weapon.png",
+          "naturalW": 196,
+          "naturalH": 63,
+          "drawW": 89.76,
+          "drawH": 28.85,
+          "pivotX": 0.2,
+          "pivotY": 0.5
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/forearm_back.png",
+          "naturalW": 92,
+          "naturalH": 196,
+          "drawW": 11.81,
+          "drawH": 25.16,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/thigh_back.png",
+          "naturalW": 91,
+          "naturalH": 196,
+          "drawW": 13.26,
+          "drawH": 28.56,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/bosses/tezcatlipoca/shin_back.png",
+          "naturalW": 104,
+          "naturalH": 196,
+          "drawW": 16.24,
+          "drawH": 30.6,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        }
+      }
+    },
+    "camazotz": {
+      "id": "camazotz",
+      "category": "bosses",
+      "archetype": "winged",
+      "geometry": {
+        "hoverHeight": 58.0,
+        "neckOffset": [
+          8.0,
+          -16.0
+        ],
+        "jawOffset": [
+          4.0,
+          -2.0
+        ],
+        "wingFront": [
+          -6.0,
+          -12.0
+        ],
+        "wingBack": [
+          6.0,
+          -14.0
+        ],
+        "wingInnerLen": 34.0,
+        "talonOffset": [
+          -4.0,
+          16.0
+        ],
+        "tailOffset": [
+          -12.0,
+          14.0
+        ]
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/bosses/camazotz/head.png",
+          "naturalW": 190,
+          "naturalH": 204,
+          "drawW": 31.67,
+          "drawH": 34.0,
+          "pivotX": 0.42,
+          "pivotY": 0.78
+        },
+        "jaw": {
+          "src": "/assets/rigs/bosses/camazotz/jaw.png",
+          "naturalW": 176,
+          "naturalH": 148,
+          "drawW": 17.84,
+          "drawH": 15.0,
+          "pivotX": 0.22,
+          "pivotY": 0.25
+        },
+        "torso": {
+          "src": "/assets/rigs/bosses/camazotz/torso.png",
+          "naturalW": 174,
+          "naturalH": 204,
+          "drawW": 37.53,
+          "drawH": 44.0,
+          "pivotX": 0.5,
+          "pivotY": 0.55
+        },
+        "wing_f_inner": {
+          "src": "/assets/rigs/bosses/camazotz/wing_f_inner.png",
+          "naturalW": 204,
+          "naturalH": 98,
+          "drawW": 44.0,
+          "drawH": 21.14,
+          "pivotX": 0.12,
+          "pivotY": 0.36
+        },
+        "wing_f_outer": {
+          "src": "/assets/rigs/bosses/camazotz/wing_f_outer.png",
+          "naturalW": 204,
+          "naturalH": 146,
+          "drawW": 62.0,
+          "drawH": 44.37,
+          "pivotX": 0.1,
+          "pivotY": 0.52
+        },
+        "wing_b_inner": {
+          "src": "/assets/rigs/bosses/camazotz/wing_b_inner.png",
+          "naturalW": 204,
+          "naturalH": 97,
+          "drawW": 44.0,
+          "drawH": 20.92,
+          "pivotX": 0.12,
+          "pivotY": 0.36
+        },
+        "wing_b_outer": {
+          "src": "/assets/rigs/bosses/camazotz/wing_b_outer.png",
+          "naturalW": 204,
+          "naturalH": 147,
+          "drawW": 62.0,
+          "drawH": 44.68,
+          "pivotX": 0.1,
+          "pivotY": 0.52
+        },
+        "talon_f": {
+          "src": "/assets/rigs/bosses/camazotz/talon_f.png",
+          "naturalW": 111,
+          "naturalH": 204,
+          "drawW": 18.5,
+          "drawH": 34.0,
+          "pivotX": 0.46,
+          "pivotY": 0.16
+        },
+        "tail": {
+          "src": "/assets/rigs/bosses/camazotz/tail.png",
+          "naturalW": 204,
+          "naturalH": 123,
+          "drawW": 38.0,
+          "drawH": 22.91,
+          "pivotX": 0.12,
+          "pivotY": 0.5
+        },
+        "talon_b": {
+          "src": "/assets/rigs/bosses/camazotz/talon_b.png",
+          "naturalW": 111,
+          "naturalH": 204,
+          "drawW": 18.5,
+          "drawH": 34.0,
+          "pivotX": 0.46,
+          "pivotY": 0.16
+        }
+      }
+    },
+    "stone_sentinel": {
+      "id": "stone_sentinel",
+      "category": "bosses",
+      "archetype": "humanoid",
+      "geometry": {
+        "pelvisHeight": 48.28,
+        "neckOffset": [
+          1.42,
+          -34.08
+        ],
+        "capeAnchor": [
+          -7.81,
+          -29.82
+        ],
+        "shoulderFront": [
+          -4.97,
+          -27.69
+        ],
+        "shoulderBack": [
+          7.81,
+          -27.69
+        ],
+        "hipFront": [
+          -2.84,
+          -1.42
+        ],
+        "hipBack": [
+          4.26,
+          -1.42
+        ],
+        "upperArmLen": 18.46,
+        "forearmLen": 19.17,
+        "thighLen": 21.3,
+        "shinLen": 26.27
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/bosses/stone_sentinel/head.png",
+          "naturalW": 158,
+          "naturalH": 196,
+          "drawW": 29.76,
+          "drawH": 36.92,
+          "pivotX": 0.52,
+          "pivotY": 0.85
+        },
+        "torso": {
+          "src": "/assets/rigs/bosses/stone_sentinel/torso.png",
+          "naturalW": 196,
+          "naturalH": 189,
+          "drawW": 42.71,
+          "drawH": 41.18,
+          "pivotX": 0.5,
+          "pivotY": 0.86
+        },
+        "collar": {
+          "src": "/assets/rigs/bosses/stone_sentinel/collar.png",
+          "naturalW": 196,
+          "naturalH": 106,
+          "drawW": 45.95,
+          "drawH": 24.85,
+          "pivotX": 0.52,
+          "pivotY": 0.3
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/bosses/stone_sentinel/upper_arm_front.png",
+          "naturalW": 112,
+          "naturalH": 196,
+          "drawW": 15.82,
+          "drawH": 27.69,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/bosses/stone_sentinel/forearm_front.png",
+          "naturalW": 101,
+          "naturalH": 196,
+          "drawW": 13.54,
+          "drawH": 26.27,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/bosses/stone_sentinel/thigh_front.png",
+          "naturalW": 98,
+          "naturalH": 196,
+          "drawW": 14.91,
+          "drawH": 29.82,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/bosses/stone_sentinel/shin_front.png",
+          "naturalW": 120,
+          "naturalH": 196,
+          "drawW": 19.56,
+          "drawH": 31.95,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/bosses/stone_sentinel/upper_arm_back.png",
+          "naturalW": 98,
+          "naturalH": 196,
+          "drawW": 13.85,
+          "drawH": 27.69,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "weapon": {
+          "src": "/assets/rigs/bosses/stone_sentinel/weapon.png",
+          "naturalW": 196,
+          "naturalH": 81,
+          "drawW": 93.72,
+          "drawH": 38.73,
+          "pivotX": 0.2,
+          "pivotY": 0.5
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/bosses/stone_sentinel/forearm_back.png",
+          "naturalW": 101,
+          "naturalH": 196,
+          "drawW": 13.54,
+          "drawH": 26.27,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/bosses/stone_sentinel/thigh_back.png",
+          "naturalW": 98,
+          "naturalH": 196,
+          "drawW": 14.91,
+          "drawH": 29.82,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/bosses/stone_sentinel/shin_back.png",
+          "naturalW": 120,
+          "naturalH": 196,
+          "drawW": 19.56,
+          "drawH": 31.95,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        }
+      }
+    },
+    "apedemak": {
+      "id": "apedemak",
+      "category": "bosses",
+      "archetype": "humanoid",
+      "geometry": {
+        "pelvisHeight": 48.28,
+        "neckOffset": [
+          1.42,
+          -34.08
+        ],
+        "capeAnchor": [
+          -7.81,
+          -29.82
+        ],
+        "shoulderFront": [
+          -4.97,
+          -27.69
+        ],
+        "shoulderBack": [
+          7.81,
+          -27.69
+        ],
+        "hipFront": [
+          -2.84,
+          -1.42
+        ],
+        "hipBack": [
+          4.26,
+          -1.42
+        ],
+        "upperArmLen": 18.46,
+        "forearmLen": 19.17,
+        "thighLen": 21.3,
+        "shinLen": 26.27
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/bosses/apedemak/head.png",
+          "naturalW": 145,
+          "naturalH": 196,
+          "drawW": 27.31,
+          "drawH": 36.92,
+          "pivotX": 0.58,
+          "pivotY": 0.85
+        },
+        "torso": {
+          "src": "/assets/rigs/bosses/apedemak/torso.png",
+          "naturalW": 128,
+          "naturalH": 196,
+          "drawW": 26.89,
+          "drawH": 41.18,
+          "pivotX": 0.5,
+          "pivotY": 0.86
+        },
+        "collar": {
+          "src": "/assets/rigs/bosses/apedemak/collar.png",
+          "naturalW": 196,
+          "naturalH": 153,
+          "drawW": 31.83,
+          "drawH": 24.85,
+          "pivotX": 0.52,
+          "pivotY": 0.3
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/bosses/apedemak/upper_arm_front.png",
+          "naturalW": 108,
+          "naturalH": 196,
+          "drawW": 15.26,
+          "drawH": 27.69,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/bosses/apedemak/forearm_front.png",
+          "naturalW": 126,
+          "naturalH": 196,
+          "drawW": 16.89,
+          "drawH": 26.27,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/bosses/apedemak/thigh_front.png",
+          "naturalW": 90,
+          "naturalH": 196,
+          "drawW": 13.69,
+          "drawH": 29.82,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/bosses/apedemak/shin_front.png",
+          "naturalW": 98,
+          "naturalH": 196,
+          "drawW": 15.97,
+          "drawH": 31.95,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/bosses/apedemak/upper_arm_back.png",
+          "naturalW": 175,
+          "naturalH": 196,
+          "drawW": 24.72,
+          "drawH": 27.69,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "weapon": {
+          "src": "/assets/rigs/bosses/apedemak/weapon.png",
+          "naturalW": 196,
+          "naturalH": 80,
+          "drawW": 105.08,
+          "drawH": 42.89,
+          "pivotX": 0.2,
+          "pivotY": 0.5
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/bosses/apedemak/forearm_back.png",
+          "naturalW": 126,
+          "naturalH": 196,
+          "drawW": 16.89,
+          "drawH": 26.27,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/bosses/apedemak/thigh_back.png",
+          "naturalW": 90,
+          "naturalH": 196,
+          "drawW": 13.69,
+          "drawH": 29.82,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/bosses/apedemak/shin_back.png",
+          "naturalW": 98,
+          "naturalH": 196,
+          "drawW": 15.97,
+          "drawH": 31.95,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        }
+      }
+    },
+    "oba_colossus": {
+      "id": "oba_colossus",
+      "category": "bosses",
+      "archetype": "humanoid",
+      "geometry": {
+        "pelvisHeight": 47.6,
+        "neckOffset": [
+          1.4,
+          -33.6
+        ],
+        "capeAnchor": [
+          -7.7,
+          -29.4
+        ],
+        "shoulderFront": [
+          -4.9,
+          -27.3
+        ],
+        "shoulderBack": [
+          7.7,
+          -27.3
+        ],
+        "hipFront": [
+          -2.8,
+          -1.4
+        ],
+        "hipBack": [
+          4.2,
+          -1.4
+        ],
+        "upperArmLen": 18.2,
+        "forearmLen": 18.9,
+        "thighLen": 21.0,
+        "shinLen": 25.9
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/bosses/oba_colossus/head.png",
+          "naturalW": 116,
+          "naturalH": 196,
+          "drawW": 21.54,
+          "drawH": 36.4,
+          "pivotX": 0.54,
+          "pivotY": 0.85
+        },
+        "torso": {
+          "src": "/assets/rigs/bosses/oba_colossus/torso.png",
+          "naturalW": 170,
+          "naturalH": 196,
+          "drawW": 35.21,
+          "drawH": 40.6,
+          "pivotX": 0.5,
+          "pivotY": 0.86
+        },
+        "offhand_shield": {
+          "src": "/assets/rigs/bosses/oba_colossus/offhand_shield.png",
+          "naturalW": 93,
+          "naturalH": 196,
+          "drawW": 21.83,
+          "drawH": 46.0,
+          "pivotX": 0.45,
+          "pivotY": 0.48
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/bosses/oba_colossus/upper_arm_front.png",
+          "naturalW": 119,
+          "naturalH": 196,
+          "drawW": 16.57,
+          "drawH": 27.3,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/bosses/oba_colossus/forearm_front.png",
+          "naturalW": 108,
+          "naturalH": 196,
+          "drawW": 14.27,
+          "drawH": 25.9,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/bosses/oba_colossus/thigh_front.png",
+          "naturalW": 119,
+          "naturalH": 196,
+          "drawW": 17.85,
+          "drawH": 29.4,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/bosses/oba_colossus/shin_front.png",
+          "naturalW": 105,
+          "naturalH": 196,
+          "drawW": 16.88,
+          "drawH": 31.5,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/bosses/oba_colossus/upper_arm_back.png",
+          "naturalW": 116,
+          "naturalH": 196,
+          "drawW": 16.16,
+          "drawH": 27.3,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "weapon": {
+          "src": "/assets/rigs/bosses/oba_colossus/weapon.png",
+          "naturalW": 196,
+          "naturalH": 79,
+          "drawW": 106.4,
+          "drawH": 42.89,
+          "pivotX": 0.2,
+          "pivotY": 0.5
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/bosses/oba_colossus/forearm_back.png",
+          "naturalW": 108,
+          "naturalH": 196,
+          "drawW": 14.27,
+          "drawH": 25.9,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/bosses/oba_colossus/thigh_back.png",
+          "naturalW": 119,
+          "naturalH": 196,
+          "drawW": 17.85,
+          "drawH": 29.4,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/bosses/oba_colossus/shin_back.png",
+          "naturalW": 105,
+          "naturalH": 196,
+          "drawW": 16.88,
+          "drawH": 31.5,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        }
+      }
+    },
+    "eclipse_sovereign": {
+      "id": "eclipse_sovereign",
+      "category": "bosses",
+      "archetype": "serpentine",
+      "geometry": {
+        "hoverHeight": 58.0,
+        "neckOffset": [
+          2.0,
+          -32.0
+        ],
+        "capeAnchor": [
+          -8.0,
+          -28.0
+        ],
+        "shoulderFront": [
+          -6.0,
+          -26.0
+        ],
+        "shoulderBack": [
+          9.0,
+          -26.0
+        ],
+        "spineOffset": [
+          0.0,
+          2.0
+        ],
+        "upperArmLen": 20.0,
+        "forearmLen": 18.0
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/head.png",
+          "naturalW": 166,
+          "naturalH": 204,
+          "drawW": 27.67,
+          "drawH": 34.0,
+          "pivotX": 0.56,
+          "pivotY": 0.84
+        },
+        "torso": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/torso.png",
+          "naturalW": 170,
+          "naturalH": 204,
+          "drawW": 31.67,
+          "drawH": 38.0,
+          "pivotX": 0.5,
+          "pivotY": 0.85
+        },
+        "halo": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/halo.png",
+          "naturalW": 158,
+          "naturalH": 204,
+          "drawW": 52.67,
+          "drawH": 68.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/upper_arm_front.png",
+          "naturalW": 87,
+          "naturalH": 204,
+          "drawW": 11.94,
+          "drawH": 28.0,
+          "pivotX": 0.5,
+          "pivotY": 0.18
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/forearm_front.png",
+          "naturalW": 85,
+          "naturalH": 204,
+          "drawW": 10.83,
+          "drawH": 26.0,
+          "pivotX": 0.48,
+          "pivotY": 0.14
+        },
+        "spine_chain": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/spine_chain.png",
+          "naturalW": 70,
+          "naturalH": 204,
+          "drawW": 16.47,
+          "drawH": 48.0,
+          "pivotX": 0.42,
+          "pivotY": 0.08
+        },
+        "weapon_solar": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/weapon_solar.png",
+          "naturalW": 204,
+          "naturalH": 72,
+          "drawW": 78.0,
+          "drawH": 27.53,
+          "pivotX": 0.18,
+          "pivotY": 0.5
+        },
+        "weapon_astral": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/weapon_astral.png",
+          "naturalW": 204,
+          "naturalH": 67,
+          "drawW": 74.0,
+          "drawH": 24.3,
+          "pivotX": 0.18,
+          "pivotY": 0.5
+        },
+        "mantle": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/mantle.png",
+          "naturalW": 204,
+          "naturalH": 104,
+          "drawW": 56.0,
+          "drawH": 28.55,
+          "pivotX": 0.18,
+          "pivotY": 0.25
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/upper_arm_back.png",
+          "naturalW": 87,
+          "naturalH": 204,
+          "drawW": 11.94,
+          "drawH": 28.0,
+          "pivotX": 0.5,
+          "pivotY": 0.18
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/bosses/eclipse_sovereign/forearm_back.png",
+          "naturalW": 85,
+          "naturalH": 204,
+          "drawW": 10.83,
+          "drawH": 26.0,
+          "pivotX": 0.48,
+          "pivotY": 0.14
+        }
+      }
+    },
+    "shadow_jaguar": {
+      "id": "shadow_jaguar",
+      "category": "enemies",
+      "archetype": "quadruped",
+      "geometry": {
+        "spineHeight": 29.0,
+        "neckOffset": [
+          18.0,
+          -5.0
+        ],
+        "jawOffset": [
+          2.0,
+          4.0
+        ],
+        "frontHip": [
+          13.0,
+          2.0
+        ],
+        "hindHip": [
+          -15.0,
+          2.0
+        ],
+        "tailOffset": [
+          -20.0,
+          -2.0
+        ],
+        "upperLen": 13.0,
+        "lowerLen": 15.0,
+        "tailSegLen": 16.0
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/head.png",
+          "naturalW": 168,
+          "naturalH": 143,
+          "drawW": 25.85,
+          "drawH": 22.0,
+          "pivotX": 0.36,
+          "pivotY": 0.62
+        },
+        "jaw": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/jaw.png",
+          "naturalW": 165,
+          "naturalH": 135,
+          "drawW": 12.22,
+          "drawH": 10.0,
+          "pivotX": 0.18,
+          "pivotY": 0.28
+        },
+        "torso": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/torso.png",
+          "naturalW": 168,
+          "naturalH": 84,
+          "drawW": 46.0,
+          "drawH": 23.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        },
+        "front_upper": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/front_upper.png",
+          "naturalW": 91,
+          "naturalH": 168,
+          "drawW": 9.75,
+          "drawH": 18.0,
+          "pivotX": 0.5,
+          "pivotY": 0.2
+        },
+        "front_lower": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/front_lower.png",
+          "naturalW": 98,
+          "naturalH": 168,
+          "drawW": 11.08,
+          "drawH": 19.0,
+          "pivotX": 0.42,
+          "pivotY": 0.16
+        },
+        "hind_upper": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/hind_upper.png",
+          "naturalW": 106,
+          "naturalH": 168,
+          "drawW": 11.99,
+          "drawH": 19.0,
+          "pivotX": 0.46,
+          "pivotY": 0.22
+        },
+        "hind_lower": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/hind_lower.png",
+          "naturalW": 97,
+          "naturalH": 168,
+          "drawW": 11.55,
+          "drawH": 20.0,
+          "pivotX": 0.44,
+          "pivotY": 0.16
+        },
+        "tail_base": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/tail_base.png",
+          "naturalW": 168,
+          "naturalH": 70,
+          "drawW": 22.0,
+          "drawH": 9.17,
+          "pivotX": 0.12,
+          "pivotY": 0.45
+        },
+        "tail_tip": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/tail_tip.png",
+          "naturalW": 168,
+          "naturalH": 80,
+          "drawW": 22.0,
+          "drawH": 10.48,
+          "pivotX": 0.12,
+          "pivotY": 0.55
+        },
+        "front_upper_b": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/front_upper_b.png",
+          "naturalW": 91,
+          "naturalH": 168,
+          "drawW": 9.75,
+          "drawH": 18.0,
+          "pivotX": 0.5,
+          "pivotY": 0.2
+        },
+        "front_lower_b": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/front_lower_b.png",
+          "naturalW": 98,
+          "naturalH": 168,
+          "drawW": 11.08,
+          "drawH": 19.0,
+          "pivotX": 0.42,
+          "pivotY": 0.16
+        },
+        "hind_upper_b": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/hind_upper_b.png",
+          "naturalW": 106,
+          "naturalH": 168,
+          "drawW": 11.99,
+          "drawH": 19.0,
+          "pivotX": 0.46,
+          "pivotY": 0.22
+        },
+        "hind_lower_b": {
+          "src": "/assets/rigs/enemies/shadow_jaguar/hind_lower_b.png",
+          "naturalW": 97,
+          "naturalH": 168,
+          "drawW": 11.55,
+          "drawH": 20.0,
+          "pivotX": 0.44,
+          "pivotY": 0.16
+        }
+      }
+    },
+    "death_bat": {
+      "id": "death_bat",
+      "category": "enemies",
+      "archetype": "winged",
+      "geometry": {
+        "hoverHeight": 36.0,
+        "neckOffset": [
+          6.0,
+          -9.0
+        ],
+        "jawOffset": [
+          3.0,
+          0.0
+        ],
+        "wingFront": [
+          -3.0,
+          -6.0
+        ],
+        "wingBack": [
+          4.0,
+          -7.0
+        ],
+        "wingInnerLen": 20.0,
+        "talonOffset": [
+          -2.0,
+          9.0
+        ],
+        "tailOffset": [
+          -8.0,
+          8.0
+        ]
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/enemies/death_bat/head.png",
+          "naturalW": 146,
+          "naturalH": 168,
+          "drawW": 17.38,
+          "drawH": 20.0,
+          "pivotX": 0.44,
+          "pivotY": 0.72
+        },
+        "jaw": {
+          "src": "/assets/rigs/enemies/death_bat/jaw.png",
+          "naturalW": 148,
+          "naturalH": 104,
+          "drawW": 14.23,
+          "drawH": 10.0,
+          "pivotX": 0.2,
+          "pivotY": 0.25
+        },
+        "torso": {
+          "src": "/assets/rigs/enemies/death_bat/torso.png",
+          "naturalW": 168,
+          "naturalH": 148,
+          "drawW": 27.24,
+          "drawH": 24.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        },
+        "wing_f_inner": {
+          "src": "/assets/rigs/enemies/death_bat/wing_f_inner.png",
+          "naturalW": 168,
+          "naturalH": 73,
+          "drawW": 28.0,
+          "drawH": 12.17,
+          "pivotX": 0.12,
+          "pivotY": 0.35
+        },
+        "wing_f_outer": {
+          "src": "/assets/rigs/enemies/death_bat/wing_f_outer.png",
+          "naturalW": 168,
+          "naturalH": 106,
+          "drawW": 38.0,
+          "drawH": 23.98,
+          "pivotX": 0.1,
+          "pivotY": 0.5
+        },
+        "wing_b_inner": {
+          "src": "/assets/rigs/enemies/death_bat/wing_b_inner.png",
+          "naturalW": 168,
+          "naturalH": 70,
+          "drawW": 28.0,
+          "drawH": 11.67,
+          "pivotX": 0.12,
+          "pivotY": 0.35
+        },
+        "wing_b_outer": {
+          "src": "/assets/rigs/enemies/death_bat/wing_b_outer.png",
+          "naturalW": 168,
+          "naturalH": 107,
+          "drawW": 38.0,
+          "drawH": 24.2,
+          "pivotX": 0.1,
+          "pivotY": 0.5
+        },
+        "talon_f": {
+          "src": "/assets/rigs/enemies/death_bat/talon_f.png",
+          "naturalW": 108,
+          "naturalH": 168,
+          "drawW": 11.57,
+          "drawH": 18.0,
+          "pivotX": 0.45,
+          "pivotY": 0.18
+        },
+        "tail": {
+          "src": "/assets/rigs/enemies/death_bat/tail.png",
+          "naturalW": 156,
+          "naturalH": 68,
+          "drawW": 20.0,
+          "drawH": 8.72,
+          "pivotX": 0.12,
+          "pivotY": 0.5
+        },
+        "talon_b": {
+          "src": "/assets/rigs/enemies/death_bat/talon_b.png",
+          "naturalW": 108,
+          "naturalH": 168,
+          "drawW": 11.57,
+          "drawH": 18.0,
+          "pivotX": 0.45,
+          "pivotY": 0.18
+        }
+      }
+    },
+    "tokoloshe": {
+      "id": "tokoloshe",
+      "category": "enemies",
+      "archetype": "quadruped",
+      "geometry": {
+        "spineHeight": 26.0,
+        "neckOffset": [
+          11.0,
+          -9.0
+        ],
+        "jawOffset": [
+          2.0,
+          2.0
+        ],
+        "frontHip": [
+          8.0,
+          -2.0
+        ],
+        "hindHip": [
+          -8.0,
+          4.0
+        ],
+        "tailOffset": [
+          -13.0,
+          2.0
+        ],
+        "upperLen": 12.0,
+        "lowerLen": 13.0,
+        "tailSegLen": 16.0
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/enemies/tokoloshe/head.png",
+          "naturalW": 157,
+          "naturalH": 168,
+          "drawW": 20.56,
+          "drawH": 22.0,
+          "pivotX": 0.42,
+          "pivotY": 0.72
+        },
+        "jaw": {
+          "src": "/assets/rigs/enemies/tokoloshe/jaw.png",
+          "naturalW": 146,
+          "naturalH": 121,
+          "drawW": 10.86,
+          "drawH": 9.0,
+          "pivotX": 0.18,
+          "pivotY": 0.25
+        },
+        "torso": {
+          "src": "/assets/rigs/enemies/tokoloshe/torso.png",
+          "naturalW": 142,
+          "naturalH": 168,
+          "drawW": 30.0,
+          "drawH": 35.49,
+          "pivotX": 0.5,
+          "pivotY": 0.55
+        },
+        "front_upper": {
+          "src": "/assets/rigs/enemies/tokoloshe/front_upper.png",
+          "naturalW": 96,
+          "naturalH": 168,
+          "drawW": 9.14,
+          "drawH": 16.0,
+          "pivotX": 0.55,
+          "pivotY": 0.18
+        },
+        "front_lower": {
+          "src": "/assets/rigs/enemies/tokoloshe/front_lower.png",
+          "naturalW": 80,
+          "naturalH": 168,
+          "drawW": 8.1,
+          "drawH": 17.0,
+          "pivotX": 0.35,
+          "pivotY": 0.14
+        },
+        "hind_upper": {
+          "src": "/assets/rigs/enemies/tokoloshe/hind_upper.png",
+          "naturalW": 128,
+          "naturalH": 168,
+          "drawW": 12.95,
+          "drawH": 17.0,
+          "pivotX": 0.42,
+          "pivotY": 0.18
+        },
+        "hind_lower": {
+          "src": "/assets/rigs/enemies/tokoloshe/hind_lower.png",
+          "naturalW": 91,
+          "naturalH": 168,
+          "drawW": 9.75,
+          "drawH": 18.0,
+          "pivotX": 0.5,
+          "pivotY": 0.16
+        },
+        "tail_base": {
+          "src": "/assets/rigs/enemies/tokoloshe/tail_base.png",
+          "naturalW": 168,
+          "naturalH": 72,
+          "drawW": 24.0,
+          "drawH": 10.29,
+          "pivotX": 0.12,
+          "pivotY": 0.45
+        },
+        "weapon": {
+          "src": "/assets/rigs/enemies/tokoloshe/weapon.png",
+          "naturalW": 168,
+          "naturalH": 64,
+          "drawW": 24.0,
+          "drawH": 9.14,
+          "pivotX": 0.2,
+          "pivotY": 0.48
+        },
+        "front_upper_b": {
+          "src": "/assets/rigs/enemies/tokoloshe/front_upper_b.png",
+          "naturalW": 96,
+          "naturalH": 168,
+          "drawW": 9.14,
+          "drawH": 16.0,
+          "pivotX": 0.55,
+          "pivotY": 0.18
+        },
+        "front_lower_b": {
+          "src": "/assets/rigs/enemies/tokoloshe/front_lower_b.png",
+          "naturalW": 80,
+          "naturalH": 168,
+          "drawW": 8.1,
+          "drawH": 17.0,
+          "pivotX": 0.35,
+          "pivotY": 0.14
+        },
+        "hind_upper_b": {
+          "src": "/assets/rigs/enemies/tokoloshe/hind_upper_b.png",
+          "naturalW": 128,
+          "naturalH": 168,
+          "drawW": 12.95,
+          "drawH": 17.0,
+          "pivotX": 0.42,
+          "pivotY": 0.18
+        },
+        "hind_lower_b": {
+          "src": "/assets/rigs/enemies/tokoloshe/hind_lower_b.png",
+          "naturalW": 91,
+          "naturalH": 168,
+          "drawW": 9.75,
+          "drawH": 18.0,
+          "pivotX": 0.5,
+          "pivotY": 0.16
+        }
+      }
+    },
+    "sand_wraith": {
+      "id": "sand_wraith",
+      "category": "enemies",
+      "archetype": "humanoid",
+      "geometry": {
+        "pelvisHeight": 34.68,
+        "neckOffset": [
+          1.02,
+          -24.48
+        ],
+        "capeAnchor": [
+          -5.61,
+          -21.42
+        ],
+        "shoulderFront": [
+          -3.57,
+          -19.89
+        ],
+        "shoulderBack": [
+          5.61,
+          -19.89
+        ],
+        "hipFront": [
+          -2.04,
+          -1.02
+        ],
+        "hipBack": [
+          3.06,
+          -1.02
+        ],
+        "upperArmLen": 13.26,
+        "forearmLen": 13.77,
+        "thighLen": 15.3,
+        "shinLen": 18.87
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/enemies/sand_wraith/head.png",
+          "naturalW": 147,
+          "naturalH": 172,
+          "drawW": 22.67,
+          "drawH": 26.52,
+          "pivotX": 0.52,
+          "pivotY": 0.85
+        },
+        "torso": {
+          "src": "/assets/rigs/enemies/sand_wraith/torso.png",
+          "naturalW": 131,
+          "naturalH": 172,
+          "drawW": 22.53,
+          "drawH": 29.58,
+          "pivotX": 0.5,
+          "pivotY": 0.86
+        },
+        "collar": {
+          "src": "/assets/rigs/enemies/sand_wraith/collar.png",
+          "naturalW": 172,
+          "naturalH": 146,
+          "drawW": 21.03,
+          "drawH": 17.85,
+          "pivotX": 0.52,
+          "pivotY": 0.3
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/enemies/sand_wraith/upper_arm_front.png",
+          "naturalW": 64,
+          "naturalH": 172,
+          "drawW": 7.4,
+          "drawH": 19.89,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/enemies/sand_wraith/forearm_front.png",
+          "naturalW": 72,
+          "naturalH": 172,
+          "drawW": 7.9,
+          "drawH": 18.87,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/enemies/sand_wraith/thigh_front.png",
+          "naturalW": 70,
+          "naturalH": 172,
+          "drawW": 8.72,
+          "drawH": 21.42,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/enemies/sand_wraith/shin_front.png",
+          "naturalW": 76,
+          "naturalH": 172,
+          "drawW": 10.14,
+          "drawH": 22.95,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/enemies/sand_wraith/upper_arm_back.png",
+          "naturalW": 67,
+          "naturalH": 172,
+          "drawW": 7.75,
+          "drawH": 19.89,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "weapon": {
+          "src": "/assets/rigs/enemies/sand_wraith/weapon.png",
+          "naturalW": 172,
+          "naturalH": 54,
+          "drawW": 46.92,
+          "drawH": 14.73,
+          "pivotX": 0.2,
+          "pivotY": 0.5
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/enemies/sand_wraith/forearm_back.png",
+          "naturalW": 72,
+          "naturalH": 172,
+          "drawW": 7.9,
+          "drawH": 18.87,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/enemies/sand_wraith/thigh_back.png",
+          "naturalW": 70,
+          "naturalH": 172,
+          "drawW": 8.72,
+          "drawH": 21.42,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/enemies/sand_wraith/shin_back.png",
+          "naturalW": 76,
+          "naturalH": 172,
+          "drawW": 10.14,
+          "drawH": 22.95,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        }
+      }
+    },
+    "bronze_guard": {
+      "id": "bronze_guard",
+      "category": "enemies",
+      "archetype": "humanoid",
+      "geometry": {
+        "pelvisHeight": 36.72,
+        "neckOffset": [
+          1.08,
+          -25.92
+        ],
+        "capeAnchor": [
+          -5.94,
+          -22.68
+        ],
+        "shoulderFront": [
+          -3.78,
+          -21.06
+        ],
+        "shoulderBack": [
+          5.94,
+          -21.06
+        ],
+        "hipFront": [
+          -2.16,
+          -1.08
+        ],
+        "hipBack": [
+          3.24,
+          -1.08
+        ],
+        "upperArmLen": 14.04,
+        "forearmLen": 14.58,
+        "thighLen": 16.2,
+        "shinLen": 19.98
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/enemies/bronze_guard/head.png",
+          "naturalW": 96,
+          "naturalH": 172,
+          "drawW": 15.67,
+          "drawH": 28.08,
+          "pivotX": 0.54,
+          "pivotY": 0.85
+        },
+        "torso": {
+          "src": "/assets/rigs/enemies/bronze_guard/torso.png",
+          "naturalW": 162,
+          "naturalH": 172,
+          "drawW": 29.5,
+          "drawH": 31.32,
+          "pivotX": 0.5,
+          "pivotY": 0.86
+        },
+        "offhand_shield": {
+          "src": "/assets/rigs/enemies/bronze_guard/offhand_shield.png",
+          "naturalW": 115,
+          "naturalH": 172,
+          "drawW": 20.22,
+          "drawH": 30.24,
+          "pivotX": 0.48,
+          "pivotY": 0.5
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/enemies/bronze_guard/upper_arm_front.png",
+          "naturalW": 102,
+          "naturalH": 172,
+          "drawW": 12.49,
+          "drawH": 21.06,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/enemies/bronze_guard/forearm_front.png",
+          "naturalW": 81,
+          "naturalH": 172,
+          "drawW": 9.41,
+          "drawH": 19.98,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/enemies/bronze_guard/thigh_front.png",
+          "naturalW": 79,
+          "naturalH": 172,
+          "drawW": 10.42,
+          "drawH": 22.68,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/enemies/bronze_guard/shin_front.png",
+          "naturalW": 87,
+          "naturalH": 172,
+          "drawW": 12.29,
+          "drawH": 24.3,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/enemies/bronze_guard/upper_arm_back.png",
+          "naturalW": 172,
+          "naturalH": 172,
+          "drawW": 21.06,
+          "drawH": 21.06,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "weapon": {
+          "src": "/assets/rigs/enemies/bronze_guard/weapon.png",
+          "naturalW": 172,
+          "naturalH": 56,
+          "drawW": 58.32,
+          "drawH": 18.99,
+          "pivotX": 0.2,
+          "pivotY": 0.5
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/enemies/bronze_guard/forearm_back.png",
+          "naturalW": 81,
+          "naturalH": 172,
+          "drawW": 9.41,
+          "drawH": 19.98,
+          "pivotX": 0.45,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/enemies/bronze_guard/thigh_back.png",
+          "naturalW": 79,
+          "naturalH": 172,
+          "drawW": 10.42,
+          "drawH": 22.68,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/enemies/bronze_guard/shin_back.png",
+          "naturalW": 87,
+          "naturalH": 172,
+          "drawW": 12.29,
+          "drawH": 24.3,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        }
+      }
+    },
+    "inkanyamba": {
+      "id": "inkanyamba",
+      "category": "enemies",
+      "archetype": "serpentine",
+      "geometry": {
+        "hoverHeight": 42.0,
+        "segmentCount": 7,
+        "segmentSpacing": 14.0,
+        "jawOffset": [
+          4.0,
+          4.0
+        ]
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/enemies/inkanyamba/head.png",
+          "naturalW": 168,
+          "naturalH": 138,
+          "drawW": 29.22,
+          "drawH": 24.0,
+          "pivotX": 0.28,
+          "pivotY": 0.65
+        },
+        "jaw": {
+          "src": "/assets/rigs/enemies/inkanyamba/jaw.png",
+          "naturalW": 168,
+          "naturalH": 132,
+          "drawW": 15.27,
+          "drawH": 12.0,
+          "pivotX": 0.16,
+          "pivotY": 0.25
+        },
+        "seg_neck": {
+          "src": "/assets/rigs/enemies/inkanyamba/seg_neck.png",
+          "naturalW": 168,
+          "naturalH": 126,
+          "drawW": 24.0,
+          "drawH": 18.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        },
+        "seg_body": {
+          "src": "/assets/rigs/enemies/inkanyamba/seg_body.png",
+          "naturalW": 168,
+          "naturalH": 133,
+          "drawW": 26.0,
+          "drawH": 20.58,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        },
+        "seg_mid": {
+          "src": "/assets/rigs/enemies/inkanyamba/seg_mid.png",
+          "naturalW": 168,
+          "naturalH": 119,
+          "drawW": 24.0,
+          "drawH": 17.0,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        },
+        "seg_lower": {
+          "src": "/assets/rigs/enemies/inkanyamba/seg_lower.png",
+          "naturalW": 168,
+          "naturalH": 92,
+          "drawW": 20.0,
+          "drawH": 10.95,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        },
+        "tail_tip": {
+          "src": "/assets/rigs/enemies/inkanyamba/tail_tip.png",
+          "naturalW": 168,
+          "naturalH": 52,
+          "drawW": 28.0,
+          "drawH": 8.67,
+          "pivotX": 0.12,
+          "pivotY": 0.5
+        },
+        "fin_crest": {
+          "src": "/assets/rigs/enemies/inkanyamba/fin_crest.png",
+          "naturalW": 168,
+          "naturalH": 150,
+          "drawW": 22.0,
+          "drawH": 19.64,
+          "pivotX": 0.2,
+          "pivotY": 0.5
+        },
+        "storm_orb": {
+          "src": "/assets/rigs/enemies/inkanyamba/storm_orb.png",
+          "naturalW": 168,
+          "naturalH": 156,
+          "drawW": 22.0,
+          "drawH": 20.43,
+          "pivotX": 0.5,
+          "pivotY": 0.5
+        }
+      }
+    }
   }
 }

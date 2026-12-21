@@ -18,6 +18,7 @@ import {
 } from "@/data/weapons";
 import { ARTIFACTS, LORE_TABLETS } from "@/data/artifactsLore";
 import { soundEngine } from "./audio";
+import { getEnemyMoveset } from "./enemyRigs";
 import { loadProgress, saveProgress, type SavedProgress } from "./saveSystem";
 import {
   emptyInput,
@@ -291,14 +292,17 @@ export class MetroidvaniaEngine {
     bossTitle?: string
   ): EnemyState {
     const stats: Record<EnemyKind, { hp: number; w: number; h: number; floating: boolean }> = {
-      jaguar_warrior: { hp: 82, w: 42, h: 60, floating: false },
-      cenote_stalker: { hp: 62, w: 36, h: 52, floating: false },
-      granite_sentinel: { hp: 115, w: 48, h: 66, floating: false },
-      bronze_leopard: { hp: 105, w: 46, h: 62, floating: false },
-      boss_jaguar: { hp: 380, w: 68, h: 86, floating: false },
-      boss_serpent: { hp: 460, w: 78, h: 88, floating: true },
-      boss_lion: { hp: 560, w: 80, h: 96, floating: false },
-      boss_leopard: { hp: 540, w: 72, h: 88, floating: false },
+      jaguar_warrior: { hp: 82, w: 46, h: 48, floating: false },
+      cenote_stalker: { hp: 62, w: 40, h: 46, floating: true },
+      granite_sentinel: { hp: 92, w: 42, h: 52, floating: false },
+      bronze_leopard: { hp: 105, w: 46, h: 66, floating: false },
+      sand_wraith: { hp: 90, w: 42, h: 64, floating: false },
+      inkanyamba: { hp: 96, w: 54, h: 52, floating: true },
+      boss_jaguar: { hp: 420, w: 74, h: 94, floating: false },
+      boss_serpent: { hp: 480, w: 84, h: 92, floating: true },
+      boss_sentinel: { hp: 520, w: 82, h: 98, floating: false },
+      boss_lion: { hp: 560, w: 82, h: 98, floating: false },
+      boss_leopard: { hp: 550, w: 80, h: 96, floating: false },
       boss_eclipse: { hp: 780, w: 88, h: 104, floating: true },
     };
     const s = stats[kind];
@@ -318,8 +322,15 @@ export class MetroidvaniaEngine {
       maxHp: s.hp,
       state: "patrol",
       stateTimer: 0.6,
-      telegraphMax: 0.38,
-      attackKind: kind === "cenote_stalker" || kind === "boss_serpent" ? "ranged" : "melee",
+      telegraphMax: 0.42,
+      attackKind: kind === "cenote_stalker" || kind === "boss_serpent" || kind === "inkanyamba" ? "ranged" : "melee",
+      animPhase: "IDLE",
+      phaseProgress: 0,
+      phaseDuration: 0.6,
+      telegraphType: "none",
+      moveIndex: 0,
+      attackHitDealt: false,
+      bossPhase: 1,
       hurtFlash: 0,
       statuses: [],
       patrolOriginX: x,
@@ -1167,28 +1178,56 @@ export class MetroidvaniaEngine {
     heavy: boolean
   ) {
     if (e.dead) return;
-    e.hp -= amount;
-    e.hurtFlash = 0.15;
+    // Staggered enemies take 1.5x critical damage!
+    const isStaggered = e.animPhase === "STAGGERED" || e.state === "stunned";
+    const finalAmt = isStaggered ? Math.round(amount * 1.5) : amount;
+
+    e.hp -= finalAmt;
+    e.hurtFlash = 0.16;
     const kb = Math.sign(e.x - sourceX) || 1;
     if (!e.isBoss) {
       e.vx = kb * (heavy ? 240 : 145);
       if (!e.floating) e.vy = -120;
+      // 3rd-hit heavy finishers stagger non-bosses cleanly
+      if (heavy && e.state !== "stunned") {
+        e.state = "stunned";
+        e.animPhase = "STAGGERED";
+        e.stateTimer = 1.2;
+        e.phaseDuration = 1.2;
+        e.telegraphType = "none";
+      }
     }
 
-    soundEngine.playSfx("hit", heavy ? 0.65 : 0.45);
-    this.spawnBurst(e.x, e.y - e.h * 0.5, AFFIX_META[affix].color, heavy ? 14 : 8);
+    soundEngine.playSfx("hit", heavy || isStaggered ? 0.68 : 0.45);
+    this.spawnBurst(e.x, e.y - e.h * 0.5, isStaggered ? "#fde047" : AFFIX_META[affix].color, heavy ? 16 : 8);
     this.addFloatingText(
       e.x + (Math.random() - 0.5) * 18,
       e.y - e.h - 6,
-      heavy ? `${amount}!` : `${amount}`,
-      heavy ? "#fde047" : "#f8fafc",
-      heavy ? 1.25 : 1.0
+      isStaggered ? `${finalAmt} CRIT!` : heavy ? `${finalAmt}!` : `${finalAmt}`,
+      isStaggered || heavy ? "#fde047" : "#f8fafc",
+      isStaggered ? 1.32 : heavy ? 1.22 : 1.0
     );
 
     if (heavy) {
-      this.hitStopTimer = 0.042;
-      this.shakeTimer = 0.14;
-      this.shakeIntensity = 5;
+      this.hitStopTimer = Math.max(this.hitStopTimer, 0.042);
+      this.shakeTimer = Math.max(this.shakeTimer, 0.14);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 5);
+    }
+
+    // Check 50% HP Phase 2 Boss Enrage Transformation!
+    if (e.isBoss && e.bossPhase === 1 && e.hp > 0 && e.hp <= e.maxHp * 0.5) {
+      e.bossPhase = 2;
+      e.state = "recover";
+      e.animPhase = "PHASE_ROAR";
+      e.stateTimer = 0.65;
+      e.phaseDuration = 0.65;
+      e.telegraphType = "none";
+      this.hitStopTimer = 0.06;
+      this.shakeTimer = 0.35;
+      this.shakeIntensity = 9;
+      soundEngine.playSfx("slam", 0.8);
+      this.spawnBurst(e.x, e.y - e.h * 0.5, "#f97316", 34);
+      this.addFloatingText(e.x, e.y - e.h - 24, "PHASE II ENRAGE!", "#fb923c", 1.4);
     }
 
     // Check Elemental Synergies!
@@ -1199,7 +1238,10 @@ export class MetroidvaniaEngine {
       const bonus = Math.round(synergy.bonusDamage * synAmp);
       e.hp -= bonus;
       e.state = "stunned";
+      e.animPhase = "STAGGERED";
       e.stateTimer = synergy.stunDuration;
+      e.phaseDuration = synergy.stunDuration;
+      e.telegraphType = "none";
       e.statuses = [];
       this.hitStopTimer = 0.05;
       this.shakeTimer = 0.25;
@@ -1224,47 +1266,91 @@ export class MetroidvaniaEngine {
     if (e.hp <= 0) {
       e.hp = 0;
       e.dead = true;
+      e.animPhase = "DEATH";
       this.progress.gold += e.isBoss ? 250 : 25;
-      this.spawnBurst(e.x, e.y - e.h * 0.5, "#fbbf24", e.isBoss ? 42 : 20);
-      this.addFloatingText(e.x, e.y - e.h, e.isBoss ? "BOSS VANQUISHED!" : "+25 GOLD", "#fde047", e.isBoss ? 1.5 : 1.0);
+      // Dramatic 0.4s slow-motion boss death shatter into cultural embers & stone shards!
       if (e.isBoss) {
-        this.hitStopTimer = 0.08;
-        this.shakeTimer = 0.4;
-        this.shakeIntensity = 10;
+        this.hitStopTimer = 0.4;
+        this.shakeTimer = 0.55;
+        this.shakeIntensity = 12;
+        this.spawnBurst(e.x, e.y - e.h * 0.5, "#fde047", 40);
+        this.spawnBurst(e.x, e.y - e.h * 0.4, "#f97316", 28);
+        this.spawnBurst(e.x, e.y - e.h * 0.6, "#2dd4bf", 20);
+        this.addFloatingText(e.x, e.y - e.h - 10, "BOSS VANQUISHED!", "#fde047", 1.55);
+
+        // Drop a celebratory Relic weapon from the vanquished boss!
+        const bossLoot: Record<string, string> = {
+          boss_jaguar: "macuahuitl",
+          boss_serpent: "jade_daggers",
+          boss_sentinel: "zimbabwe_chakram",
+          boss_lion: "nubian_bow",
+          boss_leopard: "shango_oshe",
+          boss_eclipse: "lalibela_glaive",
+        };
+        const dropWpn = bossLoot[e.kind];
+        if (dropWpn) {
+          this.drops.push({
+            id: `boss_drop_${e.id}_${Date.now()}`,
+            x: e.x,
+            y: e.y - 36,
+            vy: -240,
+            weaponId: dropWpn,
+            rarity: "Relic",
+            bobPhase: 0,
+          });
+        }
+
         if (!this.progress.defeatedBosses.includes(e.id)) {
           this.progress.defeatedBosses.push(e.id);
         }
-        soundEngine.playSfx("artifact", 0.8);
+        soundEngine.playSfx("artifact", 0.85);
         this.pushToast({
           kind: "boss",
           title: `${e.bossTitle ?? "GUARDIAN"} DEFEATED`,
-          subtitle: "The Solar Ley-Lines surge with ancient power!",
+          subtitle: "Shattered into ancient embers — Relic weapon dropped!",
         });
         this.persistNow();
+      } else {
+        this.spawnBurst(e.x, e.y - e.h * 0.5, "#fbbf24", 20);
+        this.addFloatingText(e.x, e.y - e.h, "+25 GOLD", "#fde047", 1.0);
       }
     }
   }
 
-  private damagePlayer(p: PlayerState, amount: number, sourceX: number, attacker?: EnemyState) {
+  private damagePlayer(
+    p: PlayerState,
+    amount: number,
+    sourceX: number,
+    attacker?: EnemyState,
+    unparryable = false
+  ) {
     if (p.invulnTimer > 0 || p.downed) return;
 
-    // Perfect Parry check!
+    // Gold/Yellow Parryable vs Crimson/Red Unparryable check!
     if (p.parryTimer > 0) {
-      p.parryTimer = 0;
-      p.invulnTimer = 0.35;
-      this.hitStopTimer = 0.05;
-      this.shakeTimer = 0.16;
-      this.shakeIntensity = 6;
-      soundEngine.playSfx("parry", 0.78);
-      this.spawnBurst(p.x + p.facing * 20, p.y - 30, "#fde047", 24);
-      this.addFloatingText(p.x, p.y - 68, "PARRY STUN!", "#fde047", 1.35);
-      if (attacker) {
-        attacker.state = "stunned";
-        attacker.stateTimer = 1.5;
-        const counterDmg = this.hasPerk("parry_master") ? 38 : 24;
-        this.damageEnemy(attacker, counterDmg, "shock", p.id, p.x, true);
+      if (unparryable) {
+        p.parryTimer = 0;
+        this.addFloatingText(p.x, p.y - 72, "UNPARRYABLE! DASH!", "#ef4444", 1.15);
+      } else {
+        p.parryTimer = 0;
+        p.invulnTimer = 0.42;
+        this.hitStopTimer = 0.05;
+        this.shakeTimer = 0.18;
+        this.shakeIntensity = 7;
+        soundEngine.playSfx("parry", 0.82);
+        this.spawnBurst(p.x + p.facing * 20, p.y - 30, "#fde047", 28);
+        this.addFloatingText(p.x, p.y - 68, "PARRY STAGGER!", "#fde047", 1.38);
+        if (attacker) {
+          attacker.state = "stunned";
+          attacker.animPhase = "STAGGERED";
+          attacker.stateTimer = 1.45;
+          attacker.phaseDuration = 1.45;
+          attacker.telegraphType = "none";
+          const counterDmg = this.hasPerk("parry_master") ? 38 : 24;
+          this.damageEnemy(attacker, counterDmg, "shock", p.id, p.x, true);
+        }
+        return;
       }
-      return;
     }
 
     const reduced = this.hasPerk("stone_regen") ? Math.round(amount * 0.85) : amount;
@@ -1285,7 +1371,6 @@ export class MetroidvaniaEngine {
         p.reviveProgress = 0;
         this.addFloatingText(p.x, p.y - 72, "DOWNED! HOLD INTERACT TO REVIVE", "#fb7185", 1.05);
       } else {
-        // Respawn at room shrine / start
         this.respawnAtShrine();
       }
     }
@@ -1420,7 +1505,7 @@ export class MetroidvaniaEngine {
       }
     }
 
-    // 6. Dropped weapons (Co-op trade)
+    // 6. Dropped weapons (Co-op trade & boss relic loot)
     for (let i = 0; i < this.drops.length; i++) {
       const d = this.drops[i];
       if (Math.hypot(d.x - p.x, d.y - (p.y - 24)) < 56) {
@@ -1537,71 +1622,105 @@ export class MetroidvaniaEngine {
       }
 
       e.stateTimer -= dt;
+      const dur = Math.max(0.01, e.phaseDuration || 0.4);
+      e.phaseProgress = Math.max(0, Math.min(1, 1 - e.stateTimer / dur));
       const slowed = e.statuses.some((s) => s.affix === "venom") ? 0.65 : 1.0;
+      const phase2Spd = e.bossPhase === 2 ? 1.26 : 1.0;
+      const moveset = getEnemyMoveset(e.kind);
+      const activeMove = moveset[(e.moveIndex ?? 0) % moveset.length];
 
+      // 4-PHASE COMBAT STATE MACHINE: WINDUP -> ACTIVE_STRIKE -> RECOVERY -> STAGGERED
       if (e.state === "stunned") {
+        e.animPhase = "STAGGERED";
+        e.telegraphType = "none";
         e.vx *= 0.85;
         if (e.stateTimer <= 0) {
           e.state = "patrol";
-          e.stateTimer = 0.4;
+          e.animPhase = "IDLE";
+          e.stateTimer = 0.35;
+          e.phaseDuration = 0.35;
+        }
+      } else if (e.animPhase === "PHASE_ROAR") {
+        e.vx *= 0.8;
+        if (e.stateTimer <= 0) {
+          e.state = "patrol";
+          e.animPhase = "IDLE";
+          e.stateTimer = 0.25;
+          e.phaseDuration = 0.25;
         }
       } else if (e.state === "telegraph") {
+        // PHASE 1: WINDUP (Gold Parryable / Crimson Unparryable)
+        e.animPhase = "WINDUP";
         e.vx *= 0.82;
         if (e.stateTimer <= 0) {
           e.state = "attack";
-          e.stateTimer = e.attackKind === "ranged" ? 0.25 : 0.26;
-          this.executeEnemyAttack(e, target);
+          e.animPhase = "ACTIVE_STRIKE";
+          e.phaseDuration = activeMove.strikeDur;
+          e.stateTimer = activeMove.strikeDur;
+          e.attackHitDealt = false;
+          this.executeEnemyAttack(e, activeMove, target);
         }
       } else if (e.state === "attack") {
-        e.vx *= 0.93;
+        // PHASE 2: ACTIVE_STRIKE (Snap through arc + continuous lunge hitbox)
+        e.animPhase = "ACTIVE_STRIKE";
+        e.telegraphType = "none";
+        e.vx *= 0.94;
+        if (!e.attackHitDealt && activeMove.kind !== "ranged_burst") {
+          this.checkEnemyActiveStrikeHit(e, activeMove);
+        }
         if (e.stateTimer <= 0) {
           e.state = "recover";
-          e.stateTimer = e.isBoss ? 0.65 : 0.8;
+          e.animPhase = "RECOVERY";
+          const rec = activeMove.recoveryDur / phase2Spd;
+          e.phaseDuration = rec;
+          e.stateTimer = rec;
         }
       } else if (e.state === "recover") {
+        // PHASE 3: RECOVERY (Clear punish window!)
+        e.animPhase = "RECOVERY";
+        e.telegraphType = "none";
         e.vx *= 0.85;
         if (e.stateTimer <= 0) {
           e.state = "patrol";
-          e.stateTimer = 0.5;
+          e.animPhase = "IDLE";
+          e.moveIndex = ((e.moveIndex ?? 0) + 1) % moveset.length;
+          e.stateTimer = e.isBoss ? (e.bossPhase === 2 ? 0.28 : 0.45) : 0.5;
+          e.phaseDuration = e.stateTimer;
         }
       } else {
-        // Patrol or chase
-        const aggroRange = e.isBoss ? 560 : 340;
+        // Patrol or chase toward nearest player
+        const aggroRange = e.isBoss ? 640 : 380;
         if (target && bestDist < aggroRange) {
           e.facing = target.x >= e.x ? 1 : -1;
-          const attackRange =
-            e.kind === "cenote_stalker" || e.kind === "boss_serpent" || e.kind === "boss_eclipse"
-              ? 300
-              : e.isBoss
-              ? 135
-              : 84;
-          if (bestDist <= attackRange && e.stateTimer <= 0) {
+          if (bestDist <= activeMove.range && e.stateTimer <= 0) {
             e.state = "telegraph";
-            e.telegraphMax = e.isBoss ? 0.42 : 0.36;
-            e.stateTimer = e.telegraphMax;
-            e.attackKind =
-              e.kind === "cenote_stalker" || e.kind === "boss_serpent"
-                ? "ranged"
-                : e.kind === "boss_eclipse" && Math.random() < 0.5
-                ? "ranged"
-                : "melee";
+            e.animPhase = "WINDUP";
+            const wu = activeMove.windupDur / phase2Spd;
+            e.telegraphMax = wu;
+            e.phaseDuration = wu;
+            e.stateTimer = wu;
+            e.telegraphType = activeMove.telegraph;
+            e.activeMoveId = activeMove.id;
+            e.activeMoveKind = activeMove.kind;
+            e.attackKind = activeMove.kind === "ranged_burst" ? "ranged" : "melee";
           } else {
-            const moveSpd = (e.isBoss ? 145 : e.kind === "cenote_stalker" ? 130 : 120) * slowed;
+            const moveSpd = (e.isBoss ? 155 : 130) * slowed * phase2Spd;
+            e.animPhase = "MOVE";
             if (e.floating) {
-              const dy = target.y - 110 - e.y;
+              const dy = target.y - 105 - e.y;
               e.vx = e.facing * moveSpd;
-              e.vy = Math.max(-120, Math.min(120, dy * 1.6));
+              e.vy = Math.max(-130, Math.min(130, dy * 1.7));
             } else {
               e.vx = e.facing * moveSpd;
             }
           }
         } else {
-          // Gentle patrol around origin
           if (Math.abs(e.x - e.patrolOriginX) > 110) {
             e.facing = e.x > e.patrolOriginX ? -1 : 1;
           }
-          e.vx = e.facing * 58 * slowed;
-          if (e.floating) e.vy = Math.sin(e.animTime * 2.2) * 35;
+          e.vx = e.facing * 62 * slowed;
+          e.animPhase = Math.abs(e.vx) > 15 ? "MOVE" : "IDLE";
+          if (e.floating) e.vy = Math.sin(e.animTime * 2.4) * 35;
         }
       }
 
@@ -1612,7 +1731,6 @@ export class MetroidvaniaEngine {
       e.x += e.vx * dt;
       e.y += e.vy * dt;
 
-      // Keep inside room solid tiles
       if (!e.floating) {
         const footRow = Math.floor(e.y / TILE_SIZE);
         const col = Math.floor(e.x / TILE_SIZE);
@@ -1621,7 +1739,7 @@ export class MetroidvaniaEngine {
           e.vy = 0;
         }
       } else {
-        e.y = Math.max(130, Math.min(ROOM_ROWS * TILE_SIZE - 80, e.y));
+        e.y = Math.max(125, Math.min(ROOM_ROWS * TILE_SIZE - 76, e.y));
       }
       const maxW = room.cols * TILE_SIZE - 54;
       if (e.x < 54) {
@@ -1632,43 +1750,48 @@ export class MetroidvaniaEngine {
         e.facing = -1;
       }
 
-      // Contact damage (gentle, unless attacking)
-      for (const p of activePlayers) {
-        if (
-          Math.abs(p.x - e.x) < (e.w + PLAYER_W) * 0.42 &&
-          Math.abs(p.y - 26 - (e.y - e.h * 0.5)) < (e.h + PLAYER_H) * 0.42
-        ) {
-          this.damagePlayer(p, e.isBoss ? 18 : 11, e.x, e);
+      // Gentle contact damage only when NOT staggered, roaring, or telegraphing WINDUP (Dead Cells readability)
+      if (e.state !== "stunned" && e.state !== "telegraph" && e.animPhase !== "PHASE_ROAR") {
+        for (const p of activePlayers) {
+          if (
+            Math.abs(p.x - e.x) < (e.w + PLAYER_W) * 0.36 &&
+            Math.abs(p.y - 26 - (e.y - e.h * 0.5)) < (e.h + PLAYER_H) * 0.38
+          ) {
+            this.damagePlayer(p, e.isBoss ? 14 : 9, e.x, e, false);
+          }
         }
       }
     }
   }
 
-  private executeEnemyAttack(e: EnemyState, target: PlayerState | null) {
-    if (e.attackKind === "ranged") {
-      const tx = target ? target.x : e.x + e.facing * 200;
-      const ty = target ? target.y - 28 : e.y - 34;
+  private executeEnemyAttack(
+    e: EnemyState,
+    move: import("./enemyAnimations").EnemyAttackMove,
+    target: PlayerState | null
+  ) {
+    if (move.kind === "ranged_burst") {
+      const tx = target ? target.x : e.x + e.facing * 220;
+      const ty = target ? target.y - 28 : e.y - 44;
       const dx = tx - e.x;
       const dy = ty - (e.y - e.h * 0.55);
-      const len = Math.max(1, Math.hypot(dx, dy));
-      const spd = e.isBoss ? 430 : 370;
-      const count = e.kind === "boss_eclipse" ? 3 : e.kind === "boss_serpent" ? 2 : 1;
+      const spd = e.isBoss ? (e.bossPhase === 2 ? 470 : 410) : 365;
+      const count = (move.projectileCount ?? 1) + (e.isBoss && e.bossPhase === 2 ? 1 : 0);
       for (let i = 0; i < count; i++) {
-        const spread = (i - (count - 1) / 2) * 0.2;
+        const spread = (i - (count - 1) / 2) * 0.18;
         const ang = Math.atan2(dy, dx) + spread;
         this.projectiles.push({
           id: this.nextProjId++,
           owner: "enemy",
-          x: e.x + e.facing * 22,
+          x: e.x + e.facing * 26,
           y: e.y - e.h * 0.55,
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd,
           radius: e.isBoss ? 11 : 8,
-          damage: e.isBoss ? 20 : 14,
+          damage: move.damage,
           affix: e.kind === "boss_serpent" || e.kind === "cenote_stalker" ? "venom" : "solar",
-          color: e.kind === "boss_serpent" || e.kind === "cenote_stalker" ? "#34d399" : "#f97316",
-          life: 1.6,
-          maxLife: 1.6,
+          color: move.projectileColor ?? "#f97316",
+          life: 1.7,
+          maxLife: 1.7,
           pierce: false,
           boomerang: false,
           ricochet: false,
@@ -1678,28 +1801,50 @@ export class MetroidvaniaEngine {
           bounces: 0,
         });
       }
-      soundEngine.playSfx("ranged", 0.5);
-    } else {
-      // Lunge melee cleave
-      e.vx = e.facing * (e.isBoss ? 420 : 320);
-      soundEngine.playSfx("slash", 0.5);
-      this.slashArcs.push({
-        x: e.x,
-        y: e.y - e.h * 0.5,
-        facing: e.facing,
-        dir: "front",
-        radius: e.isBoss ? 92 : 66,
-        color: "#fb7185",
-        glowColor: "#f43f5e",
-        timer: 0.18,
-        maxTimer: 0.18,
-      });
-      for (const p of this.players) {
-        if (!p.active || p.downed) continue;
-        const reach = e.isBoss ? 112 : 84;
-        if (Math.abs(p.x - (e.x + e.facing * 36)) < reach && Math.abs(p.y - e.y) < 76) {
-          this.damagePlayer(p, e.isBoss ? 22 : 15, e.x, e);
-        }
+      soundEngine.playSfx("ranged", 0.55);
+      return;
+    }
+
+    // Melee / Lunge / Swoop / Shockwave Slam
+    e.vx = e.facing * (move.lungeSpeed ?? (e.isBoss ? 360 : 280));
+    if (move.kind === "swoop_dive" && target) {
+      e.vy = Math.max(-180, Math.min(280, (target.y - e.y) * 2.2));
+    }
+    const isUnparryable = move.telegraph === "unparryable";
+    soundEngine.playSfx(move.kind === "shockwave_slam" ? "slam" : "slash", 0.62);
+
+    this.slashArcs.push({
+      x: e.x,
+      y: e.y - e.h * 0.52,
+      facing: e.facing,
+      dir: move.kind === "shockwave_slam" ? "down" : "front",
+      radius: e.isBoss ? 102 : 68,
+      color: isUnparryable ? "#ef4444" : "#fde047",
+      glowColor: isUnparryable ? "#dc2626" : "#f59e0b",
+      timer: 0.22,
+      maxTimer: 0.22,
+    });
+
+    if (move.kind === "shockwave_slam") {
+      this.shakeTimer = 0.24;
+      this.shakeIntensity = 8;
+      this.spawnBurst(e.x + e.facing * 45, e.y - 8, "#f97316", 24);
+    }
+
+    this.checkEnemyActiveStrikeHit(e, move);
+  }
+
+  private checkEnemyActiveStrikeHit(
+    e: EnemyState,
+    move: import("./enemyAnimations").EnemyAttackMove
+  ) {
+    const reach = e.isBoss ? 128 : 88;
+    const isUnparryable = move.telegraph === "unparryable";
+    for (const p of this.players) {
+      if (!p.active || p.downed) continue;
+      if (Math.abs(p.x - (e.x + e.facing * 42)) < reach && Math.abs(p.y - e.y) < 86) {
+        e.attackHitDealt = true;
+        this.damagePlayer(p, move.damage, e.x, e, isUnparryable);
       }
     }
   }

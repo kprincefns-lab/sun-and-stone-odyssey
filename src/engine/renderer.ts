@@ -1,8 +1,14 @@
-import { BIOMES, ROOM_ROWS, TILE_SIZE, type EnemyKind } from "@/data/worldMap";
+import { BIOMES, ROOM_ROWS, TILE_SIZE } from "@/data/worldMap";
 import { ARTIFACTS } from "@/data/artifactsLore";
 import { AFFIX_META, RARITY_COLORS, WEAPONS } from "@/data/weapons";
 import { CapeClothChain, P1_CAPE_STYLE, P2_CAPE_STYLE } from "./clothPhysics";
-import { sampleAnimationPose, type AnimState } from "./playerAnimations";
+import {
+  drawEnemyCutoutRig,
+  getAllEnemyRigImageUrls,
+  renderBossTelegraphSheet as drawBossTelegraphSheet,
+  type EnemyRigRuntime,
+} from "./enemyRigs";
+import { createNeutralPose, sampleAnimationPose, type AnimState } from "./playerAnimations";
 import {
   HeroRigInstance,
   drawCutoutSkeleton,
@@ -22,18 +28,6 @@ interface AmbientMote {
   phase: number;
 }
 
-const ENEMY_SPRITE_MAP: Record<EnemyKind, string> = {
-  jaguar_warrior: "/assets/enemy_jaguar.png",
-  cenote_stalker: "/assets/enemy_cenote_stalker.png",
-  granite_sentinel: "/assets/enemy_lion_colossus.png",
-  bronze_leopard: "/assets/enemy_bronze_leopard.png",
-  boss_jaguar: "/assets/enemy_jaguar.png",
-  boss_serpent: "/assets/enemy_serpent.png",
-  boss_lion: "/assets/enemy_lion_colossus.png",
-  boss_leopard: "/assets/enemy_bronze_leopard.png",
-  boss_eclipse: "/assets/boss_eclipse.png",
-};
-
 export class MetroidvaniaRenderer {
   private images = new Map<string, HTMLImageElement>();
   private motes: AmbientMote[] = [];
@@ -42,6 +36,7 @@ export class MetroidvaniaRenderer {
     new HeroRigInstance("p1"),
     new HeroRigInstance("p2"),
   ];
+  private enemyRuntimes = new Map<string, EnemyRigRuntime>();
 
   constructor() {
     for (let i = 0; i < 42; i++) {
@@ -79,9 +74,9 @@ export class MetroidvaniaRenderer {
       "/assets/prop_tablet.png",
       "/assets/prop_grapple.png",
       ...getAllRigImageUrls(),
+      ...getAllEnemyRigImageUrls(),
       ...Object.values(BIOMES).map((b) => b.bgImage),
       ...Object.values(BIOMES).map((b) => b.tileImage),
-      ...new Set(Object.values(ENEMY_SPRITE_MAP)),
       ...ARTIFACTS.map((a) => a.icon),
     ];
     for (const u of urls) this.getImg(u);
@@ -188,9 +183,22 @@ export class MetroidvaniaRenderer {
     // 5. Draw Interactive World Props (Shrine, Tablet, Chests, Grapple Rings, Relics, Artifacts, Drops)
     this.drawWorldProps(ctx, engine, focusP);
 
-    // 6. Draw Enemies & Bosses
+    // 6. Draw Enemies & Bosses (60 FPS Mobile Optimization: cull off-screen FK/cloth beyond 1.4x viewport width of either player)
+    const activeIds = new Set<string>();
+    const cullDist = viewW * 1.4;
     for (const e of engine.enemies) {
-      if (!e.dead) this.drawEnemy(ctx, e);
+      if (e.dead) continue;
+      activeIds.add(e.id);
+      const nearP1 = focusP.active && Math.abs(e.x - focusP.x) <= cullDist;
+      const nearP2 = otherP.active && Math.abs(e.x - otherP.x) <= cullDist;
+      const inCamWindow = e.x >= engine.cameraX - viewW * 0.4 && e.x <= engine.cameraX + viewW * 1.4;
+      if (!e.isBoss && !nearP1 && !nearP2 && !inCamWindow) continue;
+      this.drawEnemy(ctx, e, dt);
+    }
+    if (this.enemyRuntimes.size > activeIds.size + 8) {
+      for (const id of this.enemyRuntimes.keys()) {
+        if (!activeIds.has(id)) this.enemyRuntimes.delete(id);
+      }
     }
 
     // 7. Draw Players
@@ -778,91 +786,36 @@ export class MetroidvaniaRenderer {
     });
   }
 
-  private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyState) {
-    const img = this.getImg(ENEMY_SPRITE_MAP[e.kind]);
-    const spriteSize = e.isBoss ? 124 : 84;
+  /**
+   * Renders the multi-boss 4-phase telegraphed attack QA sheet (WINDUP ! glints vs ACTIVE_STRIKE snaps).
+   */
+  public renderBossTelegraphSheet(targetCanvas: HTMLCanvasElement) {
+    drawBossTelegraphSheet(targetCanvas, (s) => this.getImg(s));
+  }
+
+  private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyState, dt: number) {
+    let rt = this.enemyRuntimes.get(e.id);
+    if (!rt) {
+      rt = {
+        blendedPose: createNeutralPose(),
+        prevPose: createNeutralPose(),
+        lastPhase: e.animPhase ?? "IDLE",
+        blendTimer: 1,
+      };
+      this.enemyRuntimes.set(e.id, rt);
+    }
+
+    drawEnemyCutoutRig(ctx, e, rt, Math.max(dt, 1 / 120), (s) => this.getImg(s));
+
     const hover = e.floating ? Math.sin(e.animTime * 3.5) * 7 : 0;
-
-    // Ground shadow
-    if (!e.floating) {
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
-      ctx.beginPath();
-      ctx.ellipse(e.x, e.y - 1, e.w * 0.48, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Dynamic articulated stride/telegraph windup/lunge squash & lean for kinetic enemy readability
-    const strideBob = !e.floating && Math.abs(e.vx) > 20 ? Math.abs(Math.sin(e.animTime * 9)) * 4 : Math.sin(e.animTime * 3) * 1.5;
-    let lean = Math.max(-0.18, Math.min(0.18, (e.vx / 280) * 0.14));
-    let sx = 1;
-    let sy = 1;
-    if (e.state === "telegraph") {
-      lean = -e.facing * 0.22; // wind-up pull back
-      sx = 1.08;
-      sy = 0.92;
-    } else if (e.state === "attack") {
-      lean = e.facing * 0.28; // lunge forward
-      sx = 1.15;
-      sy = 0.88;
-    } else if (e.state === "stunned") {
-      lean = Math.sin(e.animTime * 22) * 0.1;
-    }
-
-    ctx.save();
-    ctx.translate(e.x, e.y + hover - strideBob);
-    ctx.rotate(lean);
-    // Enemy sprites face left by default, flip when facing right
-    ctx.scale((e.facing === -1 ? 1 : -1) * sx, sy);
-
-    if (e.state === "telegraph") {
-      ctx.shadowColor = e.stateTimer < 0.14 ? "#ef4444" : "#facc15";
-      ctx.shadowBlur = 18;
-    }
-
-    if (img) {
-      ctx.drawImage(img, -spriteSize / 2, -spriteSize + 4, spriteSize, spriteSize);
-    } else {
-      ctx.fillStyle = "#ef4444";
-      ctx.fillRect(-e.w / 2, -e.h, e.w, e.h);
-    }
-    ctx.restore();
-
-    // Dead Cells Yellow -> Red Attack Telegraph Glint (`!`)
-    if (e.state === "telegraph") {
-      const urgent = e.stateTimer < 0.15;
-      const col = urgent ? "#ef4444" : "#facc15";
-      ctx.save();
-      ctx.fillStyle = col;
-      ctx.shadowColor = col;
-      ctx.shadowBlur = 14;
-      ctx.font = "900 22px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("!", e.x, e.y - e.h - 20 + hover);
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(e.x, e.y - e.h - 28 + hover, 14 + (1 - e.stateTimer / e.telegraphMax) * 8, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Stunned stars
-    if (e.state === "stunned") {
-      ctx.save();
-      ctx.fillStyle = "#fde047";
-      ctx.font = "bold 11px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText("STUNNED", e.x, e.y - e.h - 18 + hover);
-      ctx.restore();
-    }
 
     // Non-boss compact HP bar & elemental status pills
     if (!e.isBoss && e.hp < e.maxHp) {
       const bw = 42;
-      ctx.fillStyle = "rgba(0,0,0,0.7)";
-      ctx.fillRect(e.x - bw / 2, e.y - e.h - 12 + hover, bw, 5);
+      ctx.fillStyle = "rgba(0,0,0,0.72)";
+      ctx.fillRect(e.x - bw / 2, e.y - e.h - 14 + hover, bw, 5);
       ctx.fillStyle = "#f43f5e";
-      ctx.fillRect(e.x - bw / 2, e.y - e.h - 12 + hover, bw * (e.hp / e.maxHp), 5);
+      ctx.fillRect(e.x - bw / 2, e.y - e.h - 14 + hover, bw * Math.max(0, e.hp / e.maxHp), 5);
     }
 
     if (e.statuses.length > 0) {
@@ -871,7 +824,7 @@ export class MetroidvaniaRenderer {
         const meta = AFFIX_META[st.affix];
         ctx.fillStyle = meta.color;
         ctx.beginPath();
-        ctx.arc(ox + 7, e.y - e.h - 22 + hover, 5, 0, Math.PI * 2);
+        ctx.arc(ox + 7, e.y - e.h - 24 + hover, 5, 0, Math.PI * 2);
         ctx.fill();
         ox += 16;
       }
