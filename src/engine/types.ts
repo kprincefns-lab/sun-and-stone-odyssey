@@ -7,14 +7,40 @@ export type PingKind = "secret" | "loot" | "heal" | "boss";
 
 export type JumpPhase = "none" | "launch" | "apex" | "flip" | "fall" | "land";
 
+export type PvpMode = "coop" | "sparring" | "duel";
+
+export type AttackMoveDir = "forward" | "up" | "down" | "slide_uppercut" | "dash_lunge";
+
+export interface ClashEvent {
+  id: number;
+  x: number;
+  y: number;
+  timer: number;
+}
+
+export interface DuelState {
+  round: number;
+  p1Score: number;
+  p2Score: number;
+  bestOf: number;
+  arenaBiome: BiomeId;
+  phase: "fighting" | "ko_freeze" | "round_end" | "match_over";
+  phaseTimer: number;
+  lastRoundWinner: 1 | 2 | null;
+  matchWinner: 1 | 2 | null;
+  returnRoomId: string;
+}
+
 export interface PlayerInput {
   seq: number;
   moveX: number; // -1..1 (analog magnitude: 0.15..0.72 = walk/jog, >=0.72 = full sprint)
-  moveY: number; // -1..1 (down > 0.5 for pogo / drop-through / sun-slam)
+  moveY: number; // -1..1 (down > 0.5 for pogo / drop-through / sun-slam / slide; up < -0.5 for up-slash)
   sprintHeld?: boolean;
   jumpHeld: boolean;
   jumpPressed: boolean;
   dashPressed: boolean;
+  slidePressed?: boolean;
+  parryPressed?: boolean;
   atk1Pressed: boolean;
   atk2Pressed: boolean;
   grapplePressed: boolean;
@@ -35,6 +61,8 @@ export function emptyInput(): PlayerInput {
     jumpHeld: false,
     jumpPressed: false,
     dashPressed: false,
+    slidePressed: false,
+    parryPressed: false,
     atk1Pressed: false,
     atk2Pressed: false,
     grapplePressed: false,
@@ -74,13 +102,30 @@ export interface PlayerState {
   onGround: boolean;
   onWall: -1 | 0 | 1;
   coyoteTimer: number;
+  wallCoyoteTimer: number;
+  lastWallDir: -1 | 0 | 1;
   jumpBufferTimer: number;
+  dashBufferTimer: number;
+  slideBufferTimer: number;
+  atkBufferTimer: number;
+  parryBufferTimer: number;
   dropThroughTimer: number;
   dashTimer: number;
   dashCooldown: number;
+  isSliding: boolean;
+  slideTimer: number;
+  slideCooldown: number;
+  crouchUnderCeiling: boolean;
+  airHangTimer: number;
   invulnTimer: number;
   parryTimer: number;
   parryCooldown: number;
+  pvpStaggerTimer: number;
+  pvpComboHitsTaken: number;
+  pvpComboDecayTimer: number;
+  activeMeleeTimer: number;
+  activeMeleeId: number;
+  activeMeleeBox?: { x: number; y: number; w: number; h: number };
   grappleActive: boolean;
   grappleTargetX: number;
   grappleTargetY: number;
@@ -90,6 +135,7 @@ export interface PlayerState {
   atkAnimTimer: number;
   atkAnimDuration: number;
   atkDir: "front" | "down" | "up";
+  attackDir: AttackMoveDir;
   comboStep: 0 | 1 | 2 | 3;
   comboWindowTimer: number;
   animState: AnimState;
@@ -219,6 +265,7 @@ export interface SlashArc {
   y: number;
   facing: 1 | -1;
   dir: "front" | "down" | "up";
+  attackDir?: AttackMoveDir;
   radius: number;
   color: string;
   glowColor: string;
@@ -251,7 +298,7 @@ export interface RingBurst {
   flatY: number; // 0.35 for grounded dust/wind rings, 1.0 for aerial burst
   timer: number;
   maxTimer: number;
-  kind: "launch" | "double_jump" | "pogo" | "slam_crack";
+  kind: "launch" | "double_jump" | "pogo" | "slam_crack" | "clash" | "parry_ring";
 }
 
 export interface FloatingText {
@@ -291,6 +338,9 @@ export interface WorldSnapshot {
   tick: number;
   roomId: string;
   biome: BiomeId;
+  pvpMode: PvpMode;
+  duelState: DuelState;
+  clashEvent: ClashEvent | null;
   players: [PlayerState, PlayerState];
   enemies: EnemyState[];
   projectiles: ProjectileState[];

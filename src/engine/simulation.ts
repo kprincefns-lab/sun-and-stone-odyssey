@@ -1,9 +1,11 @@
 import {
   BIOMES,
+  DUEL_ARENA_ROOM_ID,
   ROOM_ROWS,
   START_ROOM_ID,
   TILE_SIZE,
   WORLD_ROOMS,
+  type BiomeId,
   type EnemyKind,
   type RelicId,
   type RoomDef,
@@ -23,7 +25,10 @@ import { loadProgress, saveProgress, type SavedProgress } from "./saveSystem";
 import { getWeaponAnimStyle } from "./skeletonRig";
 import {
   emptyInput,
+  type AttackMoveDir,
+  type ClashEvent,
   type DiscoveryToast,
+  type DuelState,
   type EnemyState,
   type FloatingText,
   type ImpactStarburst,
@@ -32,6 +37,7 @@ import {
   type PlayerInput,
   type PlayerState,
   type ProjectileState,
+  type PvpMode,
   type RingBurst,
   type SlashArc,
   type WorldDrop,
@@ -49,9 +55,15 @@ const JUMP_VEL = -685;
 const DOUBLE_JUMP_VEL = -605;
 const WALL_SLIDE_MAX = 135;
 const COYOTE_TIME = 0.1;
+const WALL_COYOTE_TIME = 0.1;
 const JUMP_BUFFER_TIME = 0.12;
+const ACTION_BUFFER_TIME = 0.12;
+const SLIDE_DURATION = 0.38;
+const SLIDE_SPEED = 490;
+const SLIDE_COOLDOWN = 0.3;
 const PLAYER_W = 28;
 const PLAYER_H = 54;
+const SLIDE_H = 27; // Exact 50% hurtbox height reduction during tactical slide!
 
 const PING_LABELS: Record<PingKind, string> = {
   secret: "Secret Here!",
@@ -63,6 +75,20 @@ const PING_LABELS: Record<PingKind, string> = {
 export class MetroidvaniaEngine {
   public tick = 0;
   public roomId: string = START_ROOM_ID;
+  public pvpMode: PvpMode = "coop";
+  public duelState: DuelState = {
+    round: 1,
+    p1Score: 0,
+    p2Score: 0,
+    bestOf: 5,
+    arenaBiome: "tenochtitlan",
+    phase: "fighting",
+    phaseTimer: 0,
+    lastRoundWinner: null,
+    matchWinner: null,
+    returnRoomId: START_ROOM_ID,
+  };
+  public clashEvent: ClashEvent | null = null;
   public players: [PlayerState, PlayerState];
   public enemies: EnemyState[] = [];
   public projectiles: ProjectileState[] = [];
@@ -90,6 +116,19 @@ export class MetroidvaniaEngine {
   private nextTextId = 1;
   private nextPingId = 1;
   private nextToastId = 1;
+  private nextClashId = 1;
+  private nextMeleeId = 1;
+  private lastGuestClashId = 0;
+  private pendingPvpMeleeHits: Array<{
+    attackerId: 1 | 2;
+    meleeId: number;
+    dmg: number;
+    affix: ElementAffix;
+    attackDir: AttackMoveDir;
+    isFinisher: boolean;
+    isPogo: boolean;
+    box: { x: number; y: number; w: number; h: number };
+  }> = [];
   private saveCooldown = 0;
   private onLoreOpen?: (loreId: string) => void;
   private onArtifactOpen?: (artifactId: string) => void;
@@ -101,7 +140,7 @@ export class MetroidvaniaEngine {
     this.onLoreOpen = callbacks?.onLoreOpen;
     this.onArtifactOpen = callbacks?.onArtifactOpen;
     this.progress = loadProgress();
-    if (!WORLD_ROOMS[this.progress.currentRoomId]) {
+    if (!WORLD_ROOMS[this.progress.currentRoomId] || this.progress.currentRoomId === DUEL_ARENA_ROOM_ID) {
       this.progress.currentRoomId = START_ROOM_ID;
     }
     this.roomId = this.progress.currentRoomId;
@@ -127,13 +166,29 @@ export class MetroidvaniaEngine {
       onGround: false,
       onWall: 0,
       coyoteTimer: 0,
+      wallCoyoteTimer: 0,
+      lastWallDir: 0,
       jumpBufferTimer: 0,
+      dashBufferTimer: 0,
+      slideBufferTimer: 0,
+      atkBufferTimer: 0,
+      parryBufferTimer: 0,
       dropThroughTimer: 0,
       dashTimer: 0,
       dashCooldown: 0,
+      isSliding: false,
+      slideTimer: 0,
+      slideCooldown: 0,
+      crouchUnderCeiling: false,
+      airHangTimer: 0,
       invulnTimer: 0,
       parryTimer: 0,
       parryCooldown: 0,
+      pvpStaggerTimer: 0,
+      pvpComboHitsTaken: 0,
+      pvpComboDecayTimer: 0,
+      activeMeleeTimer: 0,
+      activeMeleeId: 0,
       grappleActive: false,
       grappleTargetX: 0,
       grappleTargetY: 0,
@@ -143,6 +198,7 @@ export class MetroidvaniaEngine {
       atkAnimTimer: 0,
       atkAnimDuration: 0.22,
       atkDir: "front",
+      attackDir: "forward",
       comboStep: 0,
       comboWindowTimer: 0,
       animState: "IDLE",
@@ -177,6 +233,128 @@ export class MetroidvaniaEngine {
       afterimages: [],
       interactHint: null,
     };
+  }
+
+  public getActiveBiome(): BiomeId {
+    if (this.roomId === DUEL_ARENA_ROOM_ID) {
+      return this.duelState.arenaBiome;
+    }
+    return this.getRoom().biome;
+  }
+
+  public getPlayerHeight(p: PlayerState): number {
+    return p.isSliding || p.crouchUnderCeiling ? SLIDE_H : PLAYER_H;
+  }
+
+  public hasStandingHeadroom(p: PlayerState): boolean {
+    const halfW = PLAYER_W / 2 - 3;
+    const leftCol = Math.floor((p.x - halfW) / TILE_SIZE);
+    const rightCol = Math.floor((p.x + halfW) / TILE_SIZE);
+    const standTopRow = Math.floor((p.y - PLAYER_H + 3) / TILE_SIZE);
+    const slideTopRow = Math.floor((p.y - SLIDE_H - 1) / TILE_SIZE);
+    for (let r = standTopRow; r <= slideTopRow; r++) {
+      for (let c = leftCol; c <= rightCol; c++) {
+        if (this.isSolidTile(c, r)) return false;
+      }
+    }
+    return true;
+  }
+
+  public setPvpMode(mode: PvpMode, arenaBiome?: BiomeId) {
+    if (arenaBiome) {
+      this.duelState.arenaBiome = arenaBiome;
+    }
+    const prevMode = this.pvpMode;
+    this.pvpMode = mode;
+
+    if (mode === "duel") {
+      if (this.roomId !== DUEL_ARENA_ROOM_ID) {
+        this.duelState.returnRoomId = this.roomId || START_ROOM_ID;
+      }
+      this.duelState.round = 1;
+      this.duelState.p1Score = 0;
+      this.duelState.p2Score = 0;
+      this.duelState.bestOf = 5;
+      this.duelState.phase = "fighting";
+      this.duelState.phaseTimer = 0;
+      this.duelState.lastRoundWinner = null;
+      this.duelState.matchWinner = null;
+
+      this.players[1].active = true;
+      this.loadRoom(DUEL_ARENA_ROOM_ID, 5.5 * TILE_SIZE, 10 * TILE_SIZE, true);
+      this.resetDuelRoundPositions();
+      this.addFloatingText(14 * TILE_SIZE, 6 * TILE_SIZE, "1v1 DUEL — ROUND 1!", "#fde047", 1.45);
+    } else {
+      if (prevMode === "duel" || this.roomId === DUEL_ARENA_ROOM_ID) {
+        const retId = WORLD_ROOMS[this.duelState.returnRoomId] ? this.duelState.returnRoomId : START_ROOM_ID;
+        this.loadRoom(retId, 180, 14 * TILE_SIZE, true);
+      }
+      const label = mode === "sparring" ? "FREE-FOR-ALL SPARRING PvP ON!" : "CO-OP MODE ENABLED";
+      this.addFloatingText(this.players[0].x, this.players[0].y - 72, label, mode === "sparring" ? "#fb7185" : "#2dd4bf", 1.25);
+    }
+  }
+
+  public rematchDuel(arenaBiome?: BiomeId) {
+    if (arenaBiome) this.duelState.arenaBiome = arenaBiome;
+    this.pvpMode = "duel";
+    this.duelState.round = 1;
+    this.duelState.p1Score = 0;
+    this.duelState.p2Score = 0;
+    this.duelState.phase = "fighting";
+    this.duelState.phaseTimer = 0;
+    this.duelState.lastRoundWinner = null;
+    this.duelState.matchWinner = null;
+    this.players[1].active = true;
+    if (this.roomId !== DUEL_ARENA_ROOM_ID) {
+      this.loadRoom(DUEL_ARENA_ROOM_ID, 5.5 * TILE_SIZE, 10 * TILE_SIZE, true);
+    }
+    this.resetDuelRoundPositions();
+    this.addFloatingText(14 * TILE_SIZE, 6 * TILE_SIZE, "REMATCH — ROUND 1!", "#fde047", 1.45);
+  }
+
+  private resetDuelRoundPositions() {
+    this.projectiles = [];
+    this.slashArcs = [];
+    this.clashEvent = null;
+    this.pendingPvpMeleeHits = [];
+
+    const [p1, p2] = this.players;
+    const setups: Array<[PlayerState, number, 1 | -1]> = [
+      [p1, 5.5 * TILE_SIZE, 1],
+      [p2, 22.5 * TILE_SIZE, -1],
+    ];
+    for (const [p, sx, face] of setups) {
+      p.active = true;
+      p.x = sx;
+      p.y = 10 * TILE_SIZE;
+      p.vx = 0;
+      p.vy = 0;
+      p.facing = face;
+      p.hp = p.maxHp;
+      p.gourdCharges = p.maxGourdCharges;
+      p.downed = false;
+      p.reviveProgress = 0;
+      p.invulnTimer = 0.5;
+      p.hurtFlash = 0;
+      p.isSliding = false;
+      p.slideTimer = 0;
+      p.crouchUnderCeiling = false;
+      p.dashTimer = 0;
+      p.dashCooldown = 0;
+      p.parryTimer = 0;
+      p.pvpStaggerTimer = 0;
+      p.pvpComboHitsTaken = 0;
+      p.activeMeleeTimer = 0;
+      p.grappleActive = false;
+      p.slamActive = false;
+      p.atkAnimTimer = 0;
+      p.atkCooldown = 0;
+      p.interactHint = null;
+      p.afterimages = [];
+    }
+    this.spawnBurst(p1.x, p1.y - 26, "#2dd4bf", 16);
+    this.spawnBurst(p2.x, p2.y - 26, "#fb7185", 16);
+    soundEngine.setBiomeAudio(this.getActiveBiome(), "boss");
   }
 
   public hasPerk(perkKey: (typeof ARTIFACTS)[number]["perkKey"]): boolean {
@@ -221,12 +399,16 @@ export class MetroidvaniaEngine {
     const p2 = this.players[1];
     p2.active = active;
     if (active) {
-      p2.x = p1.x + 42 * (p1.facing === 1 ? -1 : 1);
-      p2.y = p1.y;
-      p2.vx = 0;
-      p2.vy = 0;
-      p2.hp = p2.maxHp;
-      p2.downed = false;
+      if (this.pvpMode === "duel" && this.roomId === DUEL_ARENA_ROOM_ID) {
+        this.resetDuelRoundPositions();
+      } else {
+        p2.x = p1.x + 42 * (p1.facing === 1 ? -1 : 1);
+        p2.y = p1.y;
+        p2.vx = 0;
+        p2.vy = 0;
+        p2.hp = p2.maxHp;
+        p2.downed = false;
+      }
       this.spawnBurst(p2.x, p2.y - 26, "#fbbf24", 22);
       this.addFloatingText(p2.x, p2.y - 60, "PLAYER 2 JOINED!", "#fde047", 1.25);
     }
@@ -255,9 +437,11 @@ export class MetroidvaniaEngine {
     const room = WORLD_ROOMS[targetRoomId];
     if (!room) return;
     this.roomId = room.id;
-    this.progress.currentRoomId = room.id;
-    if (!this.progress.discoveredRooms.includes(room.id)) {
-      this.progress.discoveredRooms.push(room.id);
+    if (room.id !== DUEL_ARENA_ROOM_ID) {
+      this.progress.currentRoomId = room.id;
+      if (!this.progress.discoveredRooms.includes(room.id)) {
+        this.progress.discoveredRooms.push(room.id);
+      }
     }
 
     this.roomTransitionFlash = 0.25;
@@ -265,6 +449,7 @@ export class MetroidvaniaEngine {
     this.drops = [];
     this.slashArcs = [];
     this.pings = [];
+    this.pendingPvpMeleeHits = [];
 
     // Place active players cleanly
     const p1 = this.players[0];
@@ -275,6 +460,9 @@ export class MetroidvaniaEngine {
     p1.vy = 0;
     p1.grappleActive = false;
     p1.slamActive = false;
+    p1.isSliding = false;
+    p1.crouchUnderCeiling = false;
+    p1.interactHint = null;
     if (p2.active) {
       p2.x = Math.max(52, Math.min(room.cols * TILE_SIZE - 52, spawnX + 36));
       p2.y = spawnY;
@@ -282,6 +470,9 @@ export class MetroidvaniaEngine {
       p2.vy = 0;
       p2.grappleActive = false;
       p2.slamActive = false;
+      p2.isSliding = false;
+      p2.crouchUnderCeiling = false;
+      p2.interactHint = null;
     }
 
     // Spawn enemies (skip defeated bosses)
@@ -292,11 +483,15 @@ export class MetroidvaniaEngine {
     }
 
     if (playAudio) {
-      const biome = BIOMES[room.biome];
-      soundEngine.playBgm(this.enemies.some((e) => e.isBoss) ? "sanctum_boss" : biome.bgmTrack);
+      const biome = BIOMES[this.getActiveBiome()];
+      soundEngine.playBgm(
+        this.pvpMode === "duel" || this.enemies.some((e) => e.isBoss) ? "sanctum_boss" : biome.bgmTrack
+      );
     }
 
-    this.persistNow();
+    if (room.id !== DUEL_ARENA_ROOM_ID) {
+      this.persistNow();
+    }
   }
 
   private createEnemy(
@@ -359,6 +554,7 @@ export class MetroidvaniaEngine {
   public fastTravelToRoom(roomId: string) {
     const room = WORLD_ROOMS[roomId];
     if (!room || !this.progress.discoveredRooms.includes(roomId)) return;
+    if (this.pvpMode === "duel") this.pvpMode = "coop";
     const sx = room.shrine ? room.shrine.x + 28 : 140;
     const sy = room.shrine ? room.shrine.y : 14 * TILE_SIZE;
     this.loadRoom(roomId, sx, sy, true);
@@ -375,14 +571,44 @@ export class MetroidvaniaEngine {
     this.tick++;
     const dt = FIXED_DT;
 
-    // Hit-stop freeze frames for crisp Dead Cells impact
+    // Hit-stop freeze frames for crisp Dead Cells impact / Blade Clashes / Parries
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
       this.stepVisualsOnly(dt * 0.25);
       return;
     }
 
+    // 1v1 Duel Round / KO Slow-Mo State Machine
+    if (this.pvpMode === "duel" && this.duelState.phase !== "fighting") {
+      this.duelState.phaseTimer = Math.max(0, this.duelState.phaseTimer - dt);
+      const visualScale = this.duelState.phase === "ko_freeze" ? 0.22 : 1.0;
+      this.stepVisualsOnly(dt * visualScale);
+      if (this.duelState.phase === "ko_freeze" && this.duelState.phaseTimer <= 0) {
+        const winner = this.duelState.lastRoundWinner;
+        if (winner === 1) this.duelState.p1Score++;
+        else if (winner === 2) this.duelState.p2Score++;
+        const winsNeeded = Math.ceil(this.duelState.bestOf / 2);
+        if (this.duelState.p1Score >= winsNeeded || this.duelState.p2Score >= winsNeeded) {
+          this.duelState.phase = "match_over";
+          this.duelState.matchWinner = this.duelState.p1Score >= winsNeeded ? 1 : 2;
+          this.duelState.phaseTimer = 0;
+          soundEngine.playSfx("artifact", 0.9);
+        } else {
+          this.duelState.phase = "round_end";
+          this.duelState.phaseTimer = 2.0; // Auto-start next round after 2 seconds
+        }
+      } else if (this.duelState.phase === "round_end" && this.duelState.phaseTimer <= 0) {
+        this.duelState.round++;
+        this.duelState.phase = "fighting";
+        this.duelState.lastRoundWinner = null;
+        this.resetDuelRoundPositions();
+        this.addFloatingText(14 * TILE_SIZE, 6 * TILE_SIZE, `ROUND ${this.duelState.round} — FIGHT!`, "#fde047", 1.45);
+      }
+      return;
+    }
+
     const inputs: [PlayerInput, PlayerInput] = [p1Input, this.players[1].active ? p2Input : emptyInput()];
+    this.pendingPvpMeleeHits = [];
 
     for (let i = 0; i < 2; i++) {
       const p = this.players[i];
@@ -390,12 +616,19 @@ export class MetroidvaniaEngine {
       this.stepPlayer(p, inputs[i], dt);
     }
 
+    // Resolve PvP Blade-on-Blade Clashes & PvP melee hits deterministically after both players step!
+    if (this.pvpMode !== "coop" && this.players[0].active && this.players[1].active) {
+      this.resolvePvpMeleeAndClashes();
+    }
+
     this.stepEnemies(dt);
     this.stepProjectiles(dt);
     this.stepDrops(dt);
     this.stepVisualsOnly(dt);
-    this.checkRoomExits();
-    this.checkBothDowned();
+    if (this.pvpMode !== "duel") {
+      this.checkRoomExits();
+      this.checkBothDowned();
+    }
 
     if (this.tick % 20 === 0) {
       this.updateDynamicBiomeAudio();
@@ -409,10 +642,10 @@ export class MetroidvaniaEngine {
   }
 
   public updateDynamicBiomeAudio() {
-    const room = this.getRoom();
-    const hasLiveBoss = this.enemies.some((e) => e.isBoss && !e.dead);
+    const activeBiome = this.getActiveBiome();
+    const hasLiveBoss = this.pvpMode === "duel" || this.enemies.some((e) => e.isBoss && !e.dead);
     if (hasLiveBoss) {
-      soundEngine.setBiomeAudio(room.biome, "boss");
+      soundEngine.setBiomeAudio(activeBiome, "boss");
       return;
     }
     const activePlayers = this.players.filter((p) => p.active && !p.downed);
@@ -421,12 +654,16 @@ export class MetroidvaniaEngine {
       if (e.state === "telegraph" || e.state === "attack" || e.state === "stunned") return true;
       return activePlayers.some((p) => Math.hypot(p.x - e.x, p.y - e.y) < 360);
     });
-    soundEngine.setBiomeAudio(room.biome, inCombat ? "combat" : "explore");
+    soundEngine.setBiomeAudio(activeBiome, inCombat ? "combat" : "explore");
   }
 
   private stepVisualsOnly(dt: number) {
     if (this.roomTransitionFlash > 0) this.roomTransitionFlash = Math.max(0, this.roomTransitionFlash - dt);
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.clashEvent) {
+      this.clashEvent.timer -= dt;
+      if (this.clashEvent.timer <= 0) this.clashEvent = null;
+    }
     this.cameraPunchX *= Math.pow(0.015, dt);
     this.cameraPunchY *= Math.pow(0.015, dt);
     if (Math.abs(this.cameraPunchX) < 0.08) this.cameraPunchX = 0;
@@ -488,12 +725,28 @@ export class MetroidvaniaEngine {
   private stepPlayer(p: PlayerState, inp: PlayerInput, dt: number) {
     // Cooldowns & timers
     if (p.coyoteTimer > 0) p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
+    if (p.wallCoyoteTimer > 0) p.wallCoyoteTimer = Math.max(0, p.wallCoyoteTimer - dt);
     if (p.jumpBufferTimer > 0) p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+    if (p.dashBufferTimer > 0) p.dashBufferTimer = Math.max(0, p.dashBufferTimer - dt);
+    if (p.slideBufferTimer > 0) p.slideBufferTimer = Math.max(0, p.slideBufferTimer - dt);
+    if (p.atkBufferTimer > 0) p.atkBufferTimer = Math.max(0, p.atkBufferTimer - dt);
+    if (p.parryBufferTimer > 0) p.parryBufferTimer = Math.max(0, p.parryBufferTimer - dt);
     if (p.dropThroughTimer > 0) p.dropThroughTimer = Math.max(0, p.dropThroughTimer - dt);
     if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+    if (p.slideCooldown > 0) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
+    if (p.airHangTimer > 0) p.airHangTimer = Math.max(0, p.airHangTimer - dt);
     if (p.invulnTimer > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
     if (p.parryTimer > 0) p.parryTimer = Math.max(0, p.parryTimer - dt);
     if (p.parryCooldown > 0) p.parryCooldown = Math.max(0, p.parryCooldown - dt);
+    if (p.pvpStaggerTimer > 0) p.pvpStaggerTimer = Math.max(0, p.pvpStaggerTimer - dt);
+    if (p.pvpComboDecayTimer > 0) {
+      p.pvpComboDecayTimer = Math.max(0, p.pvpComboDecayTimer - dt);
+      if (p.pvpComboDecayTimer === 0) p.pvpComboHitsTaken = 0;
+    }
+    if (p.activeMeleeTimer > 0) {
+      p.activeMeleeTimer = Math.max(0, p.activeMeleeTimer - dt);
+      if (p.activeMeleeTimer === 0) p.activeMeleeBox = undefined;
+    }
     if (p.atkCooldown > 0) p.atkCooldown = Math.max(0, p.atkCooldown - dt);
     if (p.secCooldown > 0) p.secCooldown = Math.max(0, p.secCooldown - dt);
     if (p.atkAnimTimer > 0) p.atkAnimTimer = Math.max(0, p.atkAnimTimer - dt);
@@ -543,8 +796,20 @@ export class MetroidvaniaEngine {
       return;
     }
 
-    // Lalibela Cross stillness HP regen
-    if (this.hasPerk("stone_regen") && Math.abs(p.vx) < 10 && p.onGround && p.hp < p.maxHp) {
+    // PvP Perfect-Parry Stagger Lock (0.65s punish window)
+    if (p.pvpStaggerTimer > 0) {
+      p.vx *= 0.86;
+      p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+      p.isSliding = false;
+      p.dashTimer = 0;
+      this.moveAndCollidePlayer(p, dt);
+      p.animState = "PVP_STAGGERED";
+      p.animProgress = 1 - p.pvpStaggerTimer / 0.65;
+      return;
+    }
+
+    // Lalibela Cross stillness HP regen (disabled in 1v1 Duel for pure fairness)
+    if (this.pvpMode !== "duel" && this.hasPerk("stone_regen") && Math.abs(p.vx) < 10 && p.onGround && p.hp < p.maxHp) {
       p.stillTimer += dt;
       if (p.stillTimer >= 1.0) {
         p.stillTimer = 0;
@@ -554,8 +819,8 @@ export class MetroidvaniaEngine {
       p.stillTimer = 0;
     }
 
-    // Warp to Partner
-    if (inp.warpPressed) {
+    // Warp to Partner (co-op/sparring exploration only)
+    if (inp.warpPressed && this.pvpMode !== "duel") {
       const partner = this.players[p.id === 1 ? 1 : 0];
       if (partner.active) {
         this.spawnBurst(p.x, p.y - 26, "#fbbf24", 16);
@@ -565,13 +830,15 @@ export class MetroidvaniaEngine {
         p.vy = 0;
         p.grappleActive = false;
         p.slamActive = false;
+        p.isSliding = false;
+        p.crouchUnderCeiling = false;
         this.spawnBurst(p.x, p.y - 26, "#38bdf8", 18);
         this.addFloatingText(p.x, p.y - 60, "WARPED TO PARTNER!", "#7dd3fc", 1.05);
       }
     }
 
     // Weapon Drop & Trade
-    if (inp.dropPressed) {
+    if (inp.dropPressed && this.pvpMode !== "duel") {
       this.drops.push({
         id: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         x: p.x + p.facing * 26,
@@ -598,14 +865,16 @@ export class MetroidvaniaEngine {
     }
 
     // Facing
-    if (Math.abs(inp.moveX) > 0.15 && p.dashTimer <= 0 && !p.grappleActive) {
+    if (Math.abs(inp.moveX) > 0.15 && p.dashTimer <= 0 && !p.grappleActive && !p.isSliding) {
       p.facing = inp.moveX > 0 ? 1 : -1;
     }
 
-    // Buffer jump
+    // -------------------------------------------------------------------------
+    // 120ms ACTION INPUT BUFFERS (JUMP / DASH / SLIDE / STRIKE / PARRY)
+    // -------------------------------------------------------------------------
     if (inp.jumpPressed) {
-      if (inp.moveY > 0.55 && p.onGround) {
-        // Drop through thin platform
+      if (inp.moveY > 0.55 && p.onGround && !p.isSliding) {
+        // Snappy Platform Drop-Through
         p.dropThroughTimer = 0.22;
         p.onGround = false;
         p.y += 4;
@@ -613,11 +882,86 @@ export class MetroidvaniaEngine {
         p.jumpBufferTimer = JUMP_BUFFER_TIME;
       }
     }
+    if (inp.slidePressed || (inp.dashPressed && inp.moveY > 0.45 && p.onGround)) {
+      if (Math.abs(inp.moveX) > 0.15) p.facing = inp.moveX > 0 ? 1 : -1;
+      p.slideBufferTimer = ACTION_BUFFER_TIME;
+    } else if (inp.dashPressed) {
+      p.dashBufferTimer = ACTION_BUFFER_TIME;
+    }
+    if (inp.atk1Pressed) {
+      p.atkBufferTimer = ACTION_BUFFER_TIME;
+    }
+    if (inp.parryPressed) {
+      p.parryBufferTimer = ACTION_BUFFER_TIME;
+    }
+
+    // -------------------------------------------------------------------------
+    // RECOVERY-FRAME CANCELING (Dead Cells / Silksong Zero-Sluggishness Cancel!)
+    // Once active hit frames finish (remaining < 62% of attack anim), allow instant
+    // cancel into DASH, SLIDE, JUMP, or PARRY!
+    // -------------------------------------------------------------------------
+    const inRecoveryCancelWindow =
+      p.atkAnimTimer > 0 && p.atkAnimTimer < p.atkAnimDuration * 0.62;
+    if (
+      inRecoveryCancelWindow &&
+      (p.dashBufferTimer > 0 || p.slideBufferTimer > 0 || p.jumpBufferTimer > 0 || p.parryBufferTimer > 0)
+    ) {
+      p.atkAnimTimer = 0;
+      p.atkCooldown = 0;
+      p.activeMeleeTimer = 0;
+    }
+
+    // Dedicated Perfect Parry (180ms active window!)
+    if (p.parryBufferTimer > 0 && p.parryCooldown <= 0 && !p.isSliding) {
+      const primaryW = WEAPONS[p.primary.id];
+      const parryBonus = (primaryW?.parryCapable ? 0.06 : 0) + (this.hasPerk("parry_master") ? 0.08 : 0);
+      p.parryTimer = 0.18 + parryBonus;
+      p.parryCooldown = 0.48;
+      p.parryBufferTimer = 0;
+      p.atkAnimTimer = 0;
+      this.spawnBurst(p.x + p.facing * 14, p.y - 30, "#fde047", 6);
+    }
+
+    // -------------------------------------------------------------------------
+    // TACTICAL SLIDE START (50% hurtbox height, 0.38s duration, ducks projectiles & 1-tile tunnels)
+    // -------------------------------------------------------------------------
+    if (
+      p.slideBufferTimer > 0 &&
+      p.onGround &&
+      p.slideCooldown <= 0 &&
+      !p.isSliding &&
+      !p.grappleActive &&
+      p.dashTimer <= 0
+    ) {
+      p.isSliding = true;
+      p.crouchUnderCeiling = false;
+      p.slideTimer = SLIDE_DURATION;
+      p.slideCooldown = SLIDE_COOLDOWN;
+      p.slideBufferTimer = 0;
+      p.dashBufferTimer = 0;
+      p.landTimer = 0;
+      p.skidTimer = 0;
+      p.atkAnimTimer = 0;
+      p.vx = p.facing * SLIDE_SPEED;
+      p.squashX = 1.24;
+      p.squashY = 0.76;
+      soundEngine.playSfx("dash", 0.48);
+      this.spawnDust(p.x - p.facing * 8, p.y, 7);
+    }
 
     // Jaguar Wind-Dash (always usable as crisp dodge-roll, upgraded by relic!)
     const hasDashRelic = this.progress.unlockedRelics.includes("dash");
-    if (inp.dashPressed && p.dashCooldown <= 0 && !p.grappleActive) {
+    if (
+      p.dashBufferTimer > 0 &&
+      p.dashCooldown <= 0 &&
+      !p.grappleActive &&
+      (!p.isSliding || this.hasStandingHeadroom(p))
+    ) {
       const dashBoost = this.hasPerk("dash_boost");
+      p.isSliding = false;
+      p.crouchUnderCeiling = false;
+      p.slideTimer = 0;
+      p.dashBufferTimer = 0;
       p.dashTimer = (hasDashRelic ? 0.17 : 0.13) * (dashBoost ? 1.18 : 1.0);
       p.dashCooldown = (hasDashRelic ? 0.5 : 0.68) * (dashBoost ? 0.8 : 1.0);
       p.invulnTimer = Math.max(p.invulnTimer, hasDashRelic ? 0.24 : 0.17);
@@ -637,18 +981,21 @@ export class MetroidvaniaEngine {
         p.slamActive = true;
         p.grappleActive = false;
         p.dashTimer = 0;
+        p.isSliding = false;
         p.vx = 0;
         p.vy = 960;
         soundEngine.playSfx("dash", 0.6);
       } else {
         // Obsidian Silk-Grapple
-        const maxRange = this.progress.unlockedRelics.includes("grapple") ? 380 : 210;
+        const maxRange = this.progress.unlockedRelics.includes("grapple") || this.pvpMode === "duel" ? 380 : 210;
         const target = this.findBestGrappleTarget(p, maxRange);
         if (target) {
           p.grappleActive = true;
           p.grappleTargetX = target.x;
           p.grappleTargetY = target.y;
           p.dashTimer = 0;
+          p.isSliding = false;
+          p.crouchUnderCeiling = false;
           p.slamActive = false;
           if (target.x !== p.x) p.facing = target.x >= p.x ? 1 : -1;
           soundEngine.playSfx("grapple", 0.6);
@@ -659,16 +1006,43 @@ export class MetroidvaniaEngine {
       }
     }
 
-    // Movement state machine
+    // -------------------------------------------------------------------------
+    // MOVEMENT STATE MACHINE
+    // -------------------------------------------------------------------------
+    let triggeredSpecialStrike: AttackMoveDir | null = null;
+
     if (p.grappleActive) {
       const dx = p.grappleTargetX - p.x;
       const dy = p.grappleTargetY - (p.y - 26);
       const dist = Math.hypot(dx, dy);
       p.aimAngle = Math.atan2(dy, Math.abs(dx) + 1);
-      if (dist < 34 || inp.jumpPressed) {
+      // Grapple Slingshot: pressing JUMP near anchor or mid-zip preserves upward + forward momentum!
+      if (dist < 42 || p.jumpBufferTimer > 0) {
+        const slingshot = p.jumpBufferTimer > 0 || inp.jumpHeld;
         p.grappleActive = false;
-        p.vy = -440;
+        p.jumpBufferTimer = 0;
         p.dashCooldown = 0;
+        p.airJumpsLeft = 1;
+        if (slingshot) {
+          p.vx = p.facing * Math.max(Math.abs(p.vx) * 0.72, 460);
+          p.vy = -565;
+          p.launchTimer = 0.12;
+          soundEngine.playSfx("jump", 0.58);
+          this.spawnBurst(p.x, p.y - 24, "#2dd4bf", 14);
+          this.ringBursts.push({
+            x: p.x,
+            y: p.y - 16,
+            color: "#2dd4bf",
+            radius: 12,
+            maxRadius: 42,
+            flatY: 0.45,
+            timer: 0.25,
+            maxTimer: 0.25,
+            kind: "double_jump",
+          });
+        } else {
+          p.vy = -440;
+        }
       } else {
         const speed = 880;
         p.vx = (dx / dist) * speed;
@@ -685,17 +1059,125 @@ export class MetroidvaniaEngine {
         }
       }
     } else if (p.dashTimer > 0) {
-      p.dashTimer -= dt;
-      p.vy = 0;
-      if (this.tick % 2 === 0) {
-        p.afterimages.push({
+      // Dash-Strike / Piercing Lunge cancel!
+      if (p.atkBufferTimer > 0 && p.atkCooldown <= 0) {
+        p.dashTimer = 0;
+        p.atkBufferTimer = 0;
+        p.vx = p.facing * 520;
+        triggeredSpecialStrike = "dash_lunge";
+      } else {
+        p.dashTimer -= dt;
+        p.vy = 0;
+        if (this.tick % 2 === 0) {
+          p.afterimages.push({
+            x: p.x,
+            y: p.y,
+            facing: p.facing,
+            alpha: 0.72,
+            color: hasDashRelic ? "#2dd4bf" : "#fbbf24",
+            weaponId: p.activeWeaponDisplay,
+          });
+        }
+      }
+    } else if (p.isSliding) {
+      // Active Tactical Slide / 1-Tile Tunnel Crawl
+      p.slideTimer = Math.max(0, p.slideTimer - dt);
+      const headroom = this.hasStandingHeadroom(p);
+
+      // 1. Slide-Uppercut Launcher Cancel (STRIKE mid-slide!)
+      if (p.atkBufferTimer > 0 && headroom) {
+        p.isSliding = false;
+        p.crouchUnderCeiling = false;
+        p.slideTimer = 0;
+        p.atkBufferTimer = 0;
+        p.vx = p.facing * 260;
+        p.vy = -310;
+        p.onGround = false;
+        triggeredSpecialStrike = "slide_uppercut";
+      }
+      // 2. Slide-Jump ("Wave-Dash" Boost — 1.25x horizontal leap!)
+      else if (p.jumpBufferTimer > 0 && headroom) {
+        p.isSliding = false;
+        p.crouchUnderCeiling = false;
+        p.slideTimer = 0;
+        p.jumpBufferTimer = 0;
+        p.onGround = false;
+        p.coyoteTimer = 0;
+        p.vx = p.facing * Math.round(SPRINT_SPEED * 1.25); // 414 px/s Wave-Dash boost!
+        p.vy = Math.round(JUMP_VEL * 0.88);
+        p.launchTimer = 0.12;
+        p.isSprinting = true;
+        p.sprintRampTimer = 0.18;
+        p.squashX = 1.18;
+        p.squashY = 0.86;
+        soundEngine.playSfx("jump", 0.56);
+        this.spawnBurst(p.x - p.facing * 10, p.y - 6, "#38bdf8", 12);
+        this.ringBursts.push({
           x: p.x,
-          y: p.y,
-          facing: p.facing,
-          alpha: 0.72,
-          color: hasDashRelic ? "#2dd4bf" : "#fbbf24",
-          weaponId: p.activeWeaponDisplay,
+          y: p.y - 4,
+          color: "#38bdf8",
+          radius: 12,
+          maxRadius: 44,
+          flatY: 0.34,
+          timer: 0.24,
+          maxTimer: 0.24,
+          kind: "double_jump",
         });
+      } else {
+        if (p.slideTimer > 0) {
+          // High-momentum tactical slide deceleration curve
+          const tFrac = p.slideTimer / SLIDE_DURATION;
+          p.vx = p.facing * (SLIDE_SPEED * (0.68 + 0.32 * tFrac));
+        } else if (!headroom) {
+          // Auto-maintain low slide/crawl under 1-tile stone tunnels until ceiling clears!
+          p.crouchUnderCeiling = true;
+          if (Math.abs(inp.moveX) > 0.15) {
+            p.facing = inp.moveX > 0 ? 1 : -1;
+            p.vx = p.facing * 260;
+          } else {
+            p.vx = p.facing * 175;
+          }
+        } else {
+          // Clean stand-up exit
+          p.isSliding = false;
+          p.crouchUnderCeiling = false;
+        }
+
+        // Apply gravity even during slide (so sliding off ledges smoothly drops)
+        p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+
+        // Continuous ground friction sparks & dust kicking off the trailing boot!
+        if (p.onGround && this.tick % 2 === 0) {
+          this.particles.push({
+            x: p.x - p.facing * 12,
+            y: p.y - 2,
+            vx: -p.facing * (120 + Math.random() * 140),
+            vy: -30 - Math.random() * 75,
+            size: 2.5 + Math.random() * 2.4,
+            color: this.tick % 4 === 0 ? "#fde047" : "#e2e8f0",
+            life: 0.2 + Math.random() * 0.14,
+            maxLife: 0.34,
+            gravity: 340,
+            glow: this.tick % 4 === 0,
+          });
+        }
+
+        // Slide-Sweep: sliding into light enemies trips/staggers them (breaks shields!)
+        if (p.slideTimer > 0.06) {
+          for (const e of this.enemies) {
+            if (e.dead || e.isBoss || e.floating || e.state === "stunned") continue;
+            if (Math.abs(e.x - p.x) < e.w * 0.5 + 22 && Math.abs(e.y - p.y) < 34) {
+              this.damageEnemy(e, 12, "bleed", p.id, p.x, false);
+              e.state = "stunned";
+              e.animPhase = "STAGGERED";
+              e.stateTimer = 0.85;
+              e.phaseDuration = 0.85;
+              e.vy = -185;
+              e.vx = p.facing * 190;
+              this.addFloatingText(e.x, e.y - e.h - 10, "TRIPPED!", "#fbbf24", 1.05);
+            }
+          }
+        }
       }
     } else if (p.slamActive) {
       p.vx *= 0.85;
@@ -736,7 +1218,6 @@ export class MetroidvaniaEngine {
         p.skidTimer = 0.12;
         p.isSprinting = false;
         p.sprintRampTimer = 0;
-        // Burst of heel skid dust sparks ahead of braking boot!
         for (let k = 0; k < 7; k++) {
           this.particles.push({
             x: p.x + Math.sign(p.vx) * 8,
@@ -764,19 +1245,26 @@ export class MetroidvaniaEngine {
       const analogFrac = wantsSprint ? Math.sign(inp.moveX) : Math.max(-1, Math.min(1, inp.moveX / 0.72));
       const targetVx = absMove > 0.15 ? analogFrac * topSpeed : 0;
 
-      const accel = p.skidTimer > 0 ? 3200 : p.onGround ? 2700 : 1880;
+      // Preserve Wave-Dash / Slide-Jump horizontal momentum cleanly in mid-air!
+      const preservingWaveDash = !p.onGround && Math.abs(p.vx) > topSpeed && Math.sign(p.vx) === inputDir;
+      const accel = p.skidTimer > 0 ? 3200 : p.onGround ? 2700 : preservingWaveDash ? 260 : 1880;
       if (p.vx < targetVx) p.vx = Math.min(targetVx, p.vx + accel * dt);
       else if (p.vx > targetVx) p.vx = Math.max(targetVx, p.vx - accel * dt);
 
       p.isSprinting = wantsSprint && Math.abs(p.vx) >= WALK_SPEED * 1.06 && p.skidTimer <= 0;
 
-      // Cancel land squash immediately if player sprints or slashes so controls feel razor-snappy!
+      // Cancel land squash immediately if player sprints, slashes, or dashes
       if (p.landTimer > 0 && (p.isSprinting || inp.atk1Pressed || inp.dashPressed)) {
         p.landTimer = 0;
       }
 
-      // Gravity + Wall Slide
-      p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
+      // Gravity + Aerial Hang-Time (70% damp for 180ms on mid-air hits) + Fast-Fall (1.35x holding Down)
+      const isFastFall = !p.onGround && inp.moveY > 0.55 && p.vy > -40 && p.airHangTimer <= 0;
+      const gravScale = p.airHangTimer > 0 ? 0.3 : isFastFall ? 1.35 : 1.0;
+      const maxFall = isFastFall ? MAX_FALL * 1.35 : MAX_FALL;
+      p.vy = Math.min(maxFall, p.vy + GRAVITY * gravScale * dt);
+
+      // Wall Slide
       if (!p.onGround && p.onWall !== 0 && p.vy > 0 && Math.sign(inp.moveX) === p.onWall) {
         p.vy = Math.min(p.vy, WALL_SLIDE_MAX);
         if (this.tick % 4 === 0) {
@@ -794,13 +1282,14 @@ export class MetroidvaniaEngine {
         }
       }
 
-      // Variable jump height cut
-      if (!inp.jumpHeld && p.vy < -180) {
+      // Variable jump height cut (never damp knockback / uppercut launcher pops!)
+      if (!inp.jumpHeld && p.vy < -180 && p.airHangTimer <= 0 && p.hurtFlash <= 0) {
         p.vy *= 0.55;
       }
 
-      // Execute buffered jump (Ground / Coyote / Wall Jump / Double-Jump 360 Somersault!)
+      // Execute buffered jump (Ground / Coyote / Wall-Kick + 100ms Wall-Coyote / Double-Jump 360 Somersault!)
       if (p.jumpBufferTimer > 0) {
+        const wallDir = p.onWall !== 0 ? p.onWall : p.wallCoyoteTimer > 0 ? p.lastWallDir : 0;
         if (p.onGround || p.coyoteTimer > 0) {
           p.vy = JUMP_VEL;
           p.onGround = false;
@@ -824,21 +1313,35 @@ export class MetroidvaniaEngine {
             maxTimer: 0.22,
             kind: "launch",
           });
-        } else if (p.onWall !== 0) {
+        } else if (wallDir !== 0) {
           const wBoost = this.hasPerk("swift_step") ? 1.08 : 1.0;
-          p.vx = -p.onWall * 380;
-          p.vy = -590 * wBoost;
-          p.facing = (-p.onWall) as 1 | -1;
+          p.vx = -wallDir * 395;
+          p.vy = -605 * wBoost;
+          p.facing = (-wallDir) as 1 | -1;
           p.onWall = 0;
+          p.wallCoyoteTimer = 0;
+          p.lastWallDir = 0;
           p.jumpBufferTimer = 0;
           p.launchTimer = 0.11;
           p.airJumpsLeft = 1;
           p.squashX = 0.86;
           p.squashY = 1.16;
           soundEngine.playSfx("jump", 0.5);
-          this.spawnDust(p.x, p.y - 22, 8);
+          // Crisp directional wall-kick dust burst!
+          for (let k = 0; k < 8; k++) {
+            this.particles.push({
+              x: p.x + wallDir * 12,
+              y: p.y - 24 + (Math.random() - 0.5) * 18,
+              vx: -wallDir * (90 + Math.random() * 140),
+              vy: -50 - Math.random() * 90,
+              size: 3 + Math.random() * 2.5,
+              color: k % 2 === 0 ? "#fde68a" : "#e2e8f0",
+              life: 0.24 + Math.random() * 0.14,
+              maxLife: 0.38,
+              gravity: 160,
+            });
+          }
         } else if (p.airJumpsLeft > 0) {
-          // Double-Jump 360-degree tucked somersault with glowing turquoise/gold wind ring!
           p.airJumpsLeft--;
           p.vy = DOUBLE_JUMP_VEL;
           p.jumpBufferTimer = 0;
@@ -867,16 +1370,24 @@ export class MetroidvaniaEngine {
     const preLandVy = p.vy;
     this.moveAndCollidePlayer(p, dt);
 
+    // Track 100ms wall-coyote grace window
+    if (!p.onGround && p.onWall !== 0) {
+      p.wallCoyoteTimer = WALL_COYOTE_TIME;
+      p.lastWallDir = p.onWall;
+    }
+
     if (p.onGround) {
       p.coyoteTimer = COYOTE_TIME;
+      p.wallCoyoteTimer = 0;
+      p.lastWallDir = 0;
       p.airJumpsLeft = 1;
       p.flipTimer = 0;
+      p.airHangTimer = 0;
       if (!wasOnGround) {
-        p.landTimer = 0.11; // 110ms heavy LAND_SQUASH (cancelable into sprint or slash!)
+        p.landTimer = 0.11;
         p.launchTimer = 0;
         p.squashX = 1.18;
         p.squashY = 0.82;
-        // Dual left & right landing dust puffs!
         for (const side of [-1, 1]) {
           for (let k = 0; k < 4; k++) {
             this.particles.push({
@@ -899,9 +1410,8 @@ export class MetroidvaniaEngine {
           soundEngine.playSfx("land_stone", Math.min(0.62, 0.28 + preLandVy / 1400));
         }
       }
-      if (Math.abs(p.vx) > 36) {
+      if (!p.isSliding && Math.abs(p.vx) > 36) {
         p.runCycle += dt * (p.isSprinting ? 15.2 : 9.2);
-        // Sync angled sprint heel dust bursts & crisp stone footsteps precisely to foot-strike phase!
         const curSin = Math.sin(p.runCycle);
         if ((p.prevFootSin < 0 && curSin >= 0) || (p.prevFootSin > 0 && curSin <= 0)) {
           if (p.isSprinting) {
@@ -935,19 +1445,22 @@ export class MetroidvaniaEngine {
       else if (p.launchTimer > 0 || p.vy <= -120) p.jumpPhase = "launch";
       else if (Math.abs(p.vy) < 120) p.jumpPhase = "apex";
       else p.jumpPhase = "fall";
-    } else if (p.landTimer > 0) {
+    } else if (p.landTimer > 0 && !p.isSliding) {
       p.jumpPhase = "land";
     } else {
       p.jumpPhase = "none";
     }
 
-    // Combat: Primary Melee Attack (3-hit ground combo + Downward Aerial Pogo-Strike!)
-    if (inp.atk1Pressed && p.atkCooldown <= 0) {
+    // Combat: Primary Melee Attack (Slide-Uppercut / Dash-Lunge / 4-Way Up-Slash / Down Pogo / 3-Hit Combo!)
+    if (triggeredSpecialStrike) {
+      this.performPrimaryAttack(p, inp, triggeredSpecialStrike);
+    } else if (p.atkBufferTimer > 0 && p.atkCooldown <= 0 && !p.isSliding) {
+      p.atkBufferTimer = 0;
       this.performPrimaryAttack(p, inp);
     }
 
     // Combat: Secondary Ranged / Shield Parry
-    if (inp.atk2Pressed && p.secCooldown <= 0) {
+    if (inp.atk2Pressed && p.secCooldown <= 0 && !p.isSliding) {
       this.performSecondaryAction(p, inp);
     }
 
@@ -955,7 +1468,9 @@ export class MetroidvaniaEngine {
     this.checkPlayerSpikes(p);
 
     // Context-sensitive Interactions (Chests, Shrines, Lore Tablets, Relics, Artifacts, Drops, Partner Revive)
-    this.handlePlayerInteractions(p, inp, dt);
+    if (this.pvpMode !== "duel") {
+      this.handlePlayerInteractions(p, inp, dt);
+    }
 
     // Resolve canonical AnimState & progress for skeletal renderer + WebRTC snapshot sync
     this.resolvePlayerAnimState(p, inp);
@@ -965,9 +1480,15 @@ export class MetroidvaniaEngine {
     if (p.downed) {
       p.animState = "DOWNED_KNEEL";
       p.animProgress = 0;
+    } else if (p.pvpStaggerTimer > 0) {
+      p.animState = "PVP_STAGGERED";
+      p.animProgress = 1 - p.pvpStaggerTimer / 0.65;
     } else if (p.hurtFlash > 0.1) {
       p.animState = "HURT_RECOIL";
       p.animProgress = 1 - p.hurtFlash / 0.25;
+    } else if (p.isSliding) {
+      p.animState = "SLIDE";
+      p.animProgress = 1 - p.slideTimer / SLIDE_DURATION;
     } else if (p.dashTimer > 0) {
       p.animState = "DASH";
       p.animProgress = 0;
@@ -976,7 +1497,13 @@ export class MetroidvaniaEngine {
       p.animProgress = 0;
     } else if (p.atkAnimTimer > 0) {
       p.animProgress = 1 - p.atkAnimTimer / Math.max(0.01, p.atkAnimDuration);
-      if (p.atkDir === "down") {
+      if (p.attackDir === "slide_uppercut") {
+        p.animState = "SLIDE_UPPERCUT";
+      } else if (p.attackDir === "dash_lunge") {
+        p.animState = "DASH_LUNGE";
+      } else if (p.attackDir === "up") {
+        p.animState = "UP_SLASH";
+      } else if (p.atkDir === "down" || p.attackDir === "down") {
         p.animState = "AERIAL_POGO";
       } else if (p.comboStep === 3) {
         p.animState = "COMBO_3";
@@ -1037,12 +1564,13 @@ export class MetroidvaniaEngine {
   private moveAndCollidePlayer(p: PlayerState, dt: number) {
     const room = this.getRoom();
     const halfW = PLAYER_W / 2;
+    const curH = this.getPlayerHeight(p); // 27px when sliding (fits 40px 1-tile tunnels!), 54px standing
 
     // Horizontal move
     p.x += p.vx * dt;
     p.onWall = 0;
 
-    const topRow = Math.floor((p.y - PLAYER_H + 4) / TILE_SIZE);
+    const topRow = Math.floor((p.y - curH + 4) / TILE_SIZE);
     const botRow = Math.floor((p.y - 4) / TILE_SIZE);
 
     if (p.vx > 0) {
@@ -1051,7 +1579,7 @@ export class MetroidvaniaEngine {
         if (this.isSolidTile(rightCol, r)) {
           // Auto-ledge mantling check!
           const ledgeTopY = r * TILE_SIZE;
-          if (!p.onGround && p.y - ledgeTopY <= 18 && !this.isSolidTile(rightCol, r - 1) && !this.isSolidTile(rightCol, r - 2)) {
+          if (!p.onGround && !p.isSliding && p.y - ledgeTopY <= 18 && !this.isSolidTile(rightCol, r - 1) && !this.isSolidTile(rightCol, r - 2)) {
             p.y = ledgeTopY;
             p.vy = Math.min(p.vy, -120);
             p.mantleTimer = 0.18;
@@ -1070,7 +1598,7 @@ export class MetroidvaniaEngine {
       for (let r = topRow; r <= botRow; r++) {
         if (this.isSolidTile(leftCol, r)) {
           const ledgeTopY = r * TILE_SIZE;
-          if (!p.onGround && p.y - ledgeTopY <= 18 && !this.isSolidTile(leftCol, r - 1) && !this.isSolidTile(leftCol, r - 2)) {
+          if (!p.onGround && !p.isSliding && p.y - ledgeTopY <= 18 && !this.isSolidTile(leftCol, r - 1) && !this.isSolidTile(leftCol, r - 2)) {
             p.y = ledgeTopY;
             p.vy = Math.min(p.vy, -120);
             p.mantleTimer = 0.18;
@@ -1112,10 +1640,10 @@ export class MetroidvaniaEngine {
         }
       }
     } else {
-      const headRow = Math.floor((p.y - PLAYER_H) / TILE_SIZE);
+      const headRow = Math.floor((p.y - curH) / TILE_SIZE);
       for (let c = leftCol; c <= rightCol; c++) {
         if (this.isSolidTile(c, headRow)) {
-          p.y = (headRow + 1) * TILE_SIZE + PLAYER_H;
+          p.y = (headRow + 1) * TILE_SIZE + curH;
           p.vy = 0;
           break;
         }
@@ -1196,19 +1724,53 @@ export class MetroidvaniaEngine {
     this.persistNow();
   }
 
-  private performPrimaryAttack(p: PlayerState, inp: PlayerInput) {
+  private performPrimaryAttack(
+    p: PlayerState,
+    inp: PlayerInput,
+    forcedMove?: AttackMoveDir
+  ) {
     const weapon = WEAPONS[p.primary.id] ?? WEAPONS.macuahuitl;
-    const isPogo = !p.onGround && inp.moveY > 0.45;
-    const dir: "front" | "down" | "up" = isPogo ? "down" : inp.moveY < -0.6 ? "up" : "front";
+    const isPogo = !forcedMove && !p.onGround && inp.moveY > 0.45;
+    const isUpSlash = forcedMove === "up" || (!forcedMove && !isPogo && inp.moveY < -0.5);
+    const isSlideUppercut = forcedMove === "slide_uppercut";
+    const isDashLunge = forcedMove === "dash_lunge";
+
+    const attackDir: AttackMoveDir = isSlideUppercut
+      ? "slide_uppercut"
+      : isDashLunge
+        ? "dash_lunge"
+        : isPogo
+          ? "down"
+          : isUpSlash
+            ? "up"
+            : "forward";
+    const dir: "front" | "down" | "up" =
+      isPogo ? "down" : isUpSlash || isSlideUppercut ? "up" : "front";
+
     p.atkDir = dir;
+    p.attackDir = attackDir;
     p.activeWeaponDisplay = p.primary.id;
 
-    // Rhythmic 3-hit ground combo sequencing: COMBO_1 -> COMBO_2 -> COMBO_3
+    // Rhythmic 3-hit ground combo sequencing + Slide-Uppercut / Dash-Lunge / Up-Slash
     let comboMult = 1.0;
     let isFinisher = false;
-    let isUpwardLift = false;
+    let isUpwardLift = isSlideUppercut || isUpSlash;
 
-    if (p.onGround && dir === "front") {
+    if (isSlideUppercut) {
+      p.comboStep = 2;
+      p.comboWindowTimer = 0.72;
+      p.atkAnimDuration = 0.28;
+      p.atkAnimTimer = 0.28;
+      p.atkCooldown = Math.max(0.22, weapon.cooldown * 0.85);
+      comboMult = 1.3;
+    } else if (isDashLunge) {
+      p.comboStep = 1;
+      p.comboWindowTimer = 0.72;
+      p.atkAnimDuration = 0.26;
+      p.atkAnimTimer = 0.26;
+      p.atkCooldown = Math.max(0.22, weapon.cooldown * 0.85);
+      comboMult = 1.25;
+    } else if (p.onGround && attackDir === "forward") {
       const nextStep = (p.comboWindowTimer > 0 ? (p.comboStep % 3) + 1 : 1) as 1 | 2 | 3;
       p.comboStep = nextStep;
       p.comboWindowTimer = nextStep === 3 ? 0.35 : 0.72;
@@ -1242,19 +1804,47 @@ export class MetroidvaniaEngine {
     }
 
     const slashSfx =
-      isFinisher
+      isFinisher || isSlideUppercut
         ? "slash_heavy"
         : weapon.id === "jade_daggers"
           ? "slash_dagger"
-          : weapon.id === "zulu_iklwa"
+          : weapon.id === "zulu_iklwa" || isDashLunge
             ? "slash_spear"
             : weapon.id === "shango_oshe" || weapon.id === "benin_halberd" || weapon.id === "lalibela_glaive"
               ? "slash_heavy"
               : "slash_macuahuitl";
-    soundEngine.playSfx(slashSfx, isFinisher ? 0.72 : 0.56);
+    soundEngine.playSfx(slashSfx, isFinisher || isSlideUppercut ? 0.72 : 0.56);
 
-    const cx = p.x + (dir === "front" ? p.facing * (weapon.range * (isFinisher ? 0.58 : 0.48)) : 0);
-    const cy = p.y - 28 + (dir === "down" ? 34 : dir === "up" ? -34 : 0);
+    const reachMult = isFinisher ? 1.25 : isDashLunge ? 1.32 : isSlideUppercut ? 1.15 : 1.0;
+    const cx =
+      p.x +
+      (attackDir === "down"
+        ? 0
+        : attackDir === "up"
+          ? p.facing * 14
+          : p.facing * (weapon.range * (isDashLunge ? 0.64 : isFinisher ? 0.58 : 0.48)));
+    const cy =
+      p.y -
+      28 +
+      (attackDir === "down"
+        ? 34
+        : attackDir === "up"
+          ? -38
+          : attackDir === "slide_uppercut"
+            ? -22
+            : 0);
+
+    const boxHalfW = weapon.range * 0.65 * reachMult;
+    const boxHalfH = attackDir === "forward" || attackDir === "dash_lunge" ? 46 : weapon.range * 0.68;
+    const meleeId = this.nextMeleeId++;
+    p.activeMeleeTimer = 0.14; // 140ms clash/active blade window for crisp PvP Blade Clashes!
+    p.activeMeleeId = meleeId;
+    p.activeMeleeBox = {
+      x: cx - boxHalfW,
+      y: cy - boxHalfH,
+      w: boxHalfW * 2,
+      h: boxHalfH * 2,
+    };
 
     const wStyle = getWeaponAnimStyle(weapon.id);
     this.slashArcs.push({
@@ -1262,20 +1852,20 @@ export class MetroidvaniaEngine {
       y: p.y - 28,
       facing: p.facing,
       dir: isUpwardLift ? "up" : dir,
-      radius: weapon.range * (isFinisher ? 1.4 : 1.0),
-      color: isFinisher ? "#FF8C1A" : weapon.arcColor,
-      glowColor: isFinisher ? "#FFF8E7" : weapon.glowColor,
-      timer: isFinisher ? 0.27 : 0.2,
-      maxTimer: isFinisher ? 0.27 : 0.2,
+      attackDir,
+      radius: weapon.range * (isFinisher ? 1.4 : isDashLunge ? 1.28 : isSlideUppercut ? 1.18 : 1.0),
+      color: isFinisher || isSlideUppercut ? "#FF8C1A" : weapon.arcColor,
+      glowColor: isFinisher || isSlideUppercut ? "#FFF8E7" : weapon.glowColor,
+      timer: isFinisher || isSlideUppercut ? 0.27 : 0.21,
+      maxTimer: isFinisher || isSlideUppercut ? 0.27 : 0.21,
       comboStep: p.comboStep,
       weaponId: weapon.id,
-      weaponStyle: wStyle,
+      weaponStyle: isDashLunge ? "thrust" : wStyle,
       isPogo,
       isEnemy: false,
     });
 
     if (isFinisher) {
-      // Hit 3 Ground Impact Shockwave Crack & Upward Spark Fountain!
       const impactX = p.x + p.facing * 52;
       this.ringBursts.push({
         x: impactX,
@@ -1306,31 +1896,48 @@ export class MetroidvaniaEngine {
       this.shakeIntensity = Math.max(this.shakeIntensity, 7);
       this.cameraPunchX = p.facing * 4.5;
       this.cameraPunchY = 2.0;
-    } else if (isUpwardLift) {
-      // Hit 2 Reverse Uppercut lifting embers upward!
-      for (let k = 0; k < 7; k++) {
+    } else if (isSlideUppercut || isUpwardLift) {
+      // Rising blazing spark plume on Slide-Uppercut / Up-Slash / Hit 2!
+      const sparkCount = isSlideUppercut ? 14 : 7;
+      for (let k = 0; k < sparkCount; k++) {
         this.particles.push({
-          x: p.x + p.facing * (30 + Math.random() * 26),
-          y: p.y - 18 - Math.random() * 22,
-          vx: p.facing * (45 + Math.random() * 90),
-          vy: -160 - Math.random() * 140,
-          size: 2.2 + Math.random() * 2.2,
-          color: k % 2 === 0 ? "#FFF8E7" : weapon.arcColor,
-          life: 0.22 + Math.random() * 0.16,
-          maxLife: 0.38,
+          x: p.x + p.facing * (22 + Math.random() * 30),
+          y: p.y - 16 - Math.random() * 28,
+          vx: p.facing * (45 + Math.random() * 105),
+          vy: -200 - Math.random() * 180,
+          size: 2.4 + Math.random() * 2.5,
+          color: k % 2 === 0 ? "#FFF8E7" : isSlideUppercut ? "#FF8C1A" : weapon.arcColor,
+          life: 0.24 + Math.random() * 0.18,
+          maxLife: 0.42,
           gravity: 220,
+          glow: true,
+        });
+      }
+    } else if (isDashLunge) {
+      for (let k = 0; k < 10; k++) {
+        this.particles.push({
+          x: p.x + p.facing * (16 + Math.random() * 44),
+          y: p.y - 28 + (Math.random() - 0.5) * 20,
+          vx: p.facing * (180 + Math.random() * 180),
+          vy: (Math.random() - 0.5) * 40,
+          size: 2.5 + Math.random() * 2,
+          color: k % 2 === 0 ? "#FFF8E7" : "#2dd4bf",
+          life: 0.2,
+          maxLife: 0.2,
+          gravity: 0,
           glow: true,
         });
       }
     }
 
-    // Check breakable walls ('B')
+    // Check breakable walls ('B') & pogo spikes
     const room = this.getRoom();
     const minC = Math.floor((cx - weapon.range * 0.58) / TILE_SIZE);
     const maxC = Math.floor((cx + weapon.range * 0.58) / TILE_SIZE);
     const minR = Math.floor((cy - 36) / TILE_SIZE);
     const maxR = Math.floor((cy + 36) / TILE_SIZE);
     let pogoHit = false;
+    let landedAirMelee = false;
 
     for (let r = minR; r <= maxR; r++) {
       for (let c = minC; c <= maxC; c++) {
@@ -1344,49 +1951,66 @@ export class MetroidvaniaEngine {
       }
     }
 
-    // Compute damage with rarity + artifact perks + 3-hit combo multiplier
+    // Compute damage with rarity + artifact perks + combo multiplier
     let dmg = Math.round(getWeaponDamage(weapon, p.primary.rarity) * comboMult);
-    if (this.hasPerk("solar_dmg")) dmg = Math.round(dmg * 1.2);
+    if (this.hasPerk("solar_dmg") && this.pvpMode !== "duel") dmg = Math.round(dmg * 1.2);
     if (isPogo) {
       dmg = Math.round(dmg * (weapon.pogoBonus ?? 1.15) * (this.hasPerk("pogo_master") ? 1.25 : 1.0));
     }
-    const isCrit = isFinisher || Math.random() < (this.hasPerk("crit_magnet") ? 0.34 : 0.12);
+    const isCrit =
+      isFinisher || (this.pvpMode !== "duel" && Math.random() < (this.hasPerk("crit_magnet") ? 0.34 : 0.12));
     if (isCrit && !isFinisher) dmg = Math.round(dmg * 1.5);
+
+    // Queue PvP melee hit check (resolved right after both players step so Blade-on-Blade Clashes fire first!)
+    if (this.pvpMode !== "coop" && p.activeMeleeBox) {
+      this.pendingPvpMeleeHits.push({
+        attackerId: p.id,
+        meleeId,
+        dmg: Math.max(12, Math.round(dmg * 0.65)),
+        affix: weapon.affix,
+        attackDir,
+        isFinisher,
+        isPogo,
+        box: { ...p.activeMeleeBox },
+      });
+    }
 
     for (const e of this.enemies) {
       if (e.dead) continue;
       const ex = e.x;
       const ey = e.y - e.h * 0.5;
-      const rangeBonus = isFinisher ? 1.25 : 1.0;
-      const hitX = Math.abs(ex - cx) < weapon.range * 0.65 * rangeBonus + e.w * 0.45;
-      const hitY = Math.abs(ey - cy) < (dir === "front" ? 50 : weapon.range * 0.65) + e.h * 0.45;
+      const hitX = Math.abs(ex - cx) < boxHalfW + e.w * 0.45;
+      const hitY = Math.abs(ey - cy) < boxHalfH + e.h * 0.45;
       if (hitX && hitY) {
-        this.damageEnemy(e, dmg, weapon.affix, p.id, p.x, isFinisher || isCrit || weapon.damage >= 34);
-        // Bright Star-Burst Impact Flash at exact enemy contact point!
+        this.damageEnemy(e, dmg, weapon.affix, p.id, p.x, isFinisher || isSlideUppercut || isCrit || weapon.damage >= 34);
         this.impactStarbursts.push({
           x: (p.x + ex) * 0.5 + p.facing * 12,
           y: ey + (Math.random() - 0.5) * 14,
-          color: isFinisher ? "#FF8C1A" : weapon.arcColor,
+          color: isFinisher || isSlideUppercut ? "#FF8C1A" : weapon.arcColor,
           coreColor: "#FFF8E7",
-          radius: isFinisher ? 34 : 23,
+          radius: isFinisher || isSlideUppercut ? 34 : 23,
           rot: Math.random() * Math.PI,
           timer: isFinisher ? 0.16 : 0.12,
           maxTimer: isFinisher ? 0.16 : 0.12,
         });
-        if (isUpwardLift && !e.isBoss && !e.floating) {
-          e.vy = -240; // Hit 2 reverse cleave lifts light enemies slightly
+        if (isSlideUppercut && !e.isBoss && !e.floating) {
+          e.vy = -510; // Pops enemy high into the air for aerial juggle follow-up!
+          e.vx = p.facing * 145;
+          this.addFloatingText(e.x, e.y - e.h - 14, "LAUNCHED!", "#fde047", 1.15);
+        } else if (isUpwardLift && !e.isBoss && !e.floating) {
+          e.vy = isUpSlash ? -340 : -240;
         }
         if (isFinisher) {
-          this.hitStopTimer = Math.max(this.hitStopTimer, 0.055); // 55ms finisher hit-stop!
+          this.hitStopTimer = Math.max(this.hitStopTimer, 0.055);
           this.cameraPunchX = p.facing * 4.5;
           if (!e.isBoss) e.vx = p.facing * 340;
         } else {
-          this.hitStopTimer = Math.max(this.hitStopTimer, 0.035); // Crisp 35ms Hit 1/2 hit-stop!
+          this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
           this.cameraPunchX = p.facing * 2.2;
         }
         if (isPogo) pogoHit = true;
+        else if (!p.onGround) landedAirMelee = true;
 
-        // Shango Oshé chain lightning AoE
         if (weapon.aoeRadius) {
           this.spawnBurst(ex, ey, "#38bdf8", 16);
           for (const other of this.enemies) {
@@ -1399,27 +2023,291 @@ export class MetroidvaniaEngine {
       }
     }
 
+    // Silksong Aerial Hang-Time: mid-air melee hits damp downward gravity by 70% for 180ms for 2-3 hit air combos!
+    if (landedAirMelee && !pogoHit) {
+      p.airHangTimer = 0.18;
+      if (p.vy > 0) p.vy *= 0.3;
+    }
+
     // Downward Aerial Pogo Bounce + Bright Bounce-Ring Burst!
     if (pogoHit) {
-      p.vy = -545;
-      p.dashCooldown = 0;
-      p.airJumpsLeft = 1;
-      p.launchTimer = 0.1;
-      p.squashX = 0.84;
-      p.squashY = 1.18;
-      soundEngine.playSfx("pogo_ping", 0.68);
-      this.spawnBurst(p.x, p.y + 4, "#fde047", 12);
+      this.triggerPogoBounce(p);
+    }
+  }
+
+  private triggerPogoBounce(p: PlayerState) {
+    p.vy = -545;
+    p.dashCooldown = 0;
+    p.airJumpsLeft = 1;
+    p.launchTimer = 0.1;
+    p.squashX = 0.84;
+    p.squashY = 1.18;
+    soundEngine.playSfx("pogo_ping", 0.68);
+    this.spawnBurst(p.x, p.y + 4, "#fde047", 12);
+    this.ringBursts.push({
+      x: p.x,
+      y: p.y + 6,
+      color: "#FFF8E7",
+      radius: 10,
+      maxRadius: 38,
+      flatY: 0.42,
+      timer: 0.24,
+      maxTimer: 0.24,
+      kind: "pogo",
+    });
+  }
+
+  private rectsOverlap(
+    a: { x: number; y: number; w: number; h: number },
+    b: { x: number; y: number; w: number; h: number }
+  ): boolean {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  private resolvePvpMeleeAndClashes() {
+    const p1 = this.players[0];
+    const p2 = this.players[1];
+    if (p1.downed || p2.downed || p1.hp <= 0 || p2.hp <= 0) return;
+
+    // 1. BLADE-ON-BLADE CLASH CHECK:
+    // If both P1 & P2 have active melee hitboxes that intersect, cancel damage for both!
+    if (
+      p1.activeMeleeTimer > 0 &&
+      p2.activeMeleeTimer > 0 &&
+      p1.activeMeleeBox &&
+      p2.activeMeleeBox &&
+      this.rectsOverlap(p1.activeMeleeBox, p2.activeMeleeBox)
+    ) {
+      const midX = (p1.x + p2.x) * 0.5;
+      const midY = (p1.y + p2.y) * 0.5 - 30;
+      const pushDir = p2.x >= p1.x ? 1 : -1;
+
+      p1.activeMeleeTimer = 0;
+      p2.activeMeleeTimer = 0;
+      p1.activeMeleeBox = undefined;
+      p2.activeMeleeBox = undefined;
+      p1.vx = -pushDir * 330;
+      p2.vx = pushDir * 330;
+      p1.vy = Math.min(p1.vy, -170);
+      p2.vy = Math.min(p2.vy, -170);
+      p1.invulnTimer = Math.max(p1.invulnTimer, 0.14);
+      p2.invulnTimer = Math.max(p2.invulnTimer, 0.14);
+
+      this.hitStopTimer = 0.06; // 60ms crisp clash freeze-frame!
+      this.shakeTimer = 0.22;
+      this.shakeIntensity = 8;
+      this.clashEvent = { id: this.nextClashId++, x: midX, y: midY, timer: 0.45 };
+      this.spawnBladeClashVfx(midX, midY);
+      soundEngine.playSfx("parry", 0.92);
+      this.pendingPvpMeleeHits = [];
+      return;
+    }
+
+    // 2. RESOLVE INDIVIDUAL PvP MELEE HITS (Parry, Pogo-Bounce, Launchers, Anti-Stunlock)
+    for (const hit of this.pendingPvpMeleeHits) {
+      const attacker = this.players[hit.attackerId - 1];
+      const defender = this.players[hit.attackerId === 1 ? 1 : 0];
+      if (!attacker.active || !defender.active || defender.downed || defender.hp <= 0) continue;
+
+      const defH = this.getPlayerHeight(defender);
+      const defBox = {
+        x: defender.x - PLAYER_W * 0.5,
+        y: defender.y - defH,
+        w: PLAYER_W,
+        h: defH,
+      };
+
+      // High horizontal swings whiff cleanly over a low-profile sliding defender!
+      if (
+        defender.isSliding &&
+        hit.attackDir === "forward" &&
+        !hit.isFinisher &&
+        hit.box.y + hit.box.h < defender.y - SLIDE_H + 14
+      ) {
+        continue;
+      }
+
+      if (!this.rectsOverlap(hit.box, defBox)) continue;
+
+      // Perfect Parry against opponent's melee swing!
+      if (defender.parryTimer > 0) {
+        defender.parryTimer = 0;
+        defender.invulnTimer = 0.35;
+        defender.dashCooldown = 0; // Reset DASH cooldown instantly on Perfect Parry!
+        attacker.pvpStaggerTimer = 0.65; // 0.65s punish window!
+        attacker.activeMeleeTimer = 0;
+        attacker.vx = (Math.sign(attacker.x - defender.x) || 1) * 260;
+        this.hitStopTimer = 0.07; // 70ms Perfect Parry freeze-frame!
+        this.shakeTimer = 0.2;
+        this.shakeIntensity = 7;
+        soundEngine.playSfx("parry", 0.88);
+        this.spawnPerfectParryVfx(defender.x + defender.facing * 16, defender.y - 30);
+        this.addFloatingText(defender.x, defender.y - 72, "PERFECT PARRY!", "#fde047", 1.38);
+        this.addFloatingText(attacker.x, attacker.y - 70, "STAGGERED!", "#fb7185", 1.15);
+        continue;
+      }
+
+      // Apply PvP hit with 350ms anti-stunlock i-frames & diminishing knockback!
+      const landed = this.damagePlayerPvp(
+        defender,
+        attacker,
+        hit.dmg,
+        hit.attackDir,
+        hit.isFinisher
+      );
+      if (landed) {
+        if (hit.isPogo) {
+          this.triggerPogoBounce(attacker);
+          this.addFloatingText(attacker.x, attacker.y - 68, "HEAD POGO!", "#fde047", 1.15);
+        } else if (!attacker.onGround) {
+          // Aerial Hang-Time on mid-air PvP juggle hit!
+          attacker.airHangTimer = 0.18;
+          if (attacker.vy > 0) attacker.vy *= 0.3;
+        }
+      }
+    }
+  }
+
+  private spawnBladeClashVfx(x: number, y: number) {
+    this.impactStarbursts.push({
+      x,
+      y,
+      color: "#fde047",
+      coreColor: "#ffffff",
+      radius: 46,
+      rot: Math.PI / 4,
+      timer: 0.22,
+      maxTimer: 0.22,
+    });
+    this.ringBursts.push({
+      x,
+      y,
+      color: "#FFF8E7",
+      radius: 14,
+      maxRadius: 74,
+      flatY: 1.0,
+      timer: 0.32,
+      maxTimer: 0.32,
+      kind: "clash",
+    });
+    this.spawnBurst(x, y, "#fde047", 24);
+    this.spawnBurst(x, y, "#ffffff", 12);
+    this.addFloatingText(x, y - 34, "BLADE CLASH!", "#FFF8E7", 1.45);
+  }
+
+  private spawnPerfectParryVfx(x: number, y: number) {
+    this.impactStarbursts.push({
+      x,
+      y,
+      color: "#fbbf24",
+      coreColor: "#FFF8E7",
+      radius: 36,
+      rot: 0,
+      timer: 0.18,
+      maxTimer: 0.18,
+    });
+    this.ringBursts.push({
+      x,
+      y,
+      color: "#fde047",
+      radius: 12,
+      maxRadius: 62,
+      flatY: 1.0,
+      timer: 0.28,
+      maxTimer: 0.28,
+      kind: "parry_ring",
+    });
+    this.spawnBurst(x, y, "#fde047", 22);
+  }
+
+  private damagePlayerPvp(
+    defender: PlayerState,
+    attacker: PlayerState,
+    amount: number,
+    attackDir: AttackMoveDir,
+    heavy: boolean
+  ): boolean {
+    if (defender.invulnTimer > 0 || defender.downed || defender.hp <= 0) return false;
+
+    const dmg = defender.pvpStaggerTimer > 0 ? Math.round(amount * 1.35) : amount;
+    defender.hp = Math.max(0, defender.hp - dmg);
+    // PvP Anti-Stunlock: 350ms i-frames + diminishing knockback/stun scaling!
+    defender.invulnTimer = 0.35;
+    defender.hurtFlash = 0.22;
+    defender.pvpComboHitsTaken++;
+    defender.pvpComboDecayTimer = 1.6;
+    const diminish = Math.max(0.45, 1 - (defender.pvpComboHitsTaken - 1) * 0.2);
+
+    const kbDir = Math.sign(defender.x - attacker.x) || attacker.facing;
+    if (attackDir === "slide_uppercut") {
+      defender.vx = kbDir * 195 * diminish;
+      defender.vy = -515 * diminish; // High launcher for aerial juggle follow-up!
+      defender.onGround = false;
+      this.addFloatingText(defender.x, defender.y - 72, "LAUNCHED!", "#FF8C1A", 1.2);
+    } else if (attackDir === "up") {
+      defender.vx = kbDir * 155 * diminish;
+      defender.vy = -370 * diminish;
+      defender.onGround = false;
+    } else {
+      defender.vx = kbDir * (heavy ? 320 : 225) * diminish;
+      defender.vy = (heavy ? -260 : -190) * diminish;
+    }
+
+    this.impactStarbursts.push({
+      x: (attacker.x + defender.x) * 0.5,
+      y: defender.y - 28,
+      color: heavy || attackDir === "slide_uppercut" ? "#FF8C1A" : "#fb7185",
+      coreColor: "#FFF8E7",
+      radius: heavy ? 32 : 22,
+      rot: Math.random() * Math.PI,
+      timer: 0.14,
+      maxTimer: 0.14,
+    });
+    this.hitStopTimer = Math.max(this.hitStopTimer, heavy ? 0.05 : 0.032);
+    this.shakeTimer = Math.max(this.shakeTimer, heavy ? 0.18 : 0.11);
+    this.shakeIntensity = Math.max(this.shakeIntensity, heavy ? 6.5 : 4.2);
+    soundEngine.playSfx("hit", heavy ? 0.72 : 0.54);
+    this.spawnBurst(defender.x, defender.y - 28, "#fb7185", heavy ? 16 : 10);
+    this.addFloatingText(defender.x, defender.y - 58, `-${dmg}`, "#fb7185", heavy ? 1.3 : 1.12);
+
+    if (defender.hp <= 0) {
+      this.handlePvpPlayerZeroHp(defender, attacker.id);
+    }
+    return true;
+  }
+
+  private handlePvpPlayerZeroHp(defeated: PlayerState, winnerId: 1 | 2) {
+    if (this.pvpMode === "duel") {
+      if (this.duelState.phase !== "fighting") return;
+      defeated.downed = true;
+      this.duelState.phase = "ko_freeze";
+      this.duelState.phaseTimer = 0.42; // Dramatic slow-mo KO freeze!
+      this.duelState.lastRoundWinner = winnerId;
+      this.hitStopTimer = 0.14;
+      this.shakeTimer = 0.38;
+      this.shakeIntensity = 11;
+      soundEngine.playSfx("boss_shatter", 0.85);
+      this.spawnBurst(defeated.x, defeated.y - 28, "#fde047", 36);
+      this.spawnBurst(defeated.x, defeated.y - 28, "#fb7185", 24);
       this.ringBursts.push({
-        x: p.x,
-        y: p.y + 6,
-        color: "#FFF8E7",
-        radius: 10,
-        maxRadius: 38,
-        flatY: 0.42,
-        timer: 0.24,
-        maxTimer: 0.24,
-        kind: "pogo",
+        x: defeated.x,
+        y: defeated.y - 28,
+        color: "#fde047",
+        radius: 16,
+        maxRadius: 96,
+        flatY: 1.0,
+        timer: 0.42,
+        maxTimer: 0.42,
+        kind: "clash",
       });
+      this.addFloatingText(defeated.x, defeated.y - 76, `K.O.! P${winnerId} WINS ROUND!`, "#fde047", 1.55);
+    } else {
+      // Open-world Sparring PvP: quick playful respawn at full HP!
+      defeated.hp = defeated.maxHp;
+      defeated.invulnTimer = 1.4;
+      defeated.vy = -340;
+      this.spawnBurst(defeated.x, defeated.y - 28, "#fde047", 24);
+      this.addFloatingText(defeated.x, defeated.y - 72, `P${winnerId} SCORED A KO!`, "#fde047", 1.3);
     }
   }
 
@@ -1427,11 +2315,11 @@ export class MetroidvaniaEngine {
     const primaryW = WEAPONS[p.primary.id];
     const secW = WEAPONS[p.secondary.id] ?? WEAPONS.mayan_atlatl;
 
-    // Activate Parry window alongside secondary (extended with Zulu Shield or Queen Idia Mask)
-    const parryBonus = (primaryW?.parryCapable ? 0.08 : 0) + (this.hasPerk("parry_master") ? 0.1 : 0);
+    // Activate 180ms Perfect Parry window alongside secondary (extended with Zulu Shield or Queen Idia Mask)
+    const parryBonus = (primaryW?.parryCapable ? 0.06 : 0) + (this.hasPerk("parry_master") ? 0.08 : 0);
     if (p.parryCooldown <= 0) {
-      p.parryTimer = 0.22 + parryBonus;
-      p.parryCooldown = 0.55;
+      p.parryTimer = 0.18 + parryBonus;
+      p.parryCooldown = 0.5;
     }
 
     p.rangedAnimTimer = 0.24;
@@ -1448,7 +2336,7 @@ export class MetroidvaniaEngine {
       id: this.nextProjId++,
       owner: p.id === 1 ? "p1" : "p2",
       x: p.x + p.facing * 20,
-      y: p.y - 30,
+      y: p.y - 36, // Mid-chest height so low-profile sliding players cleanly duck underneath!
       vx: p.facing * Math.cos(p.aimAngle) * speed,
       vy: secW.id === "obsidian_sling" ? -160 : Math.sin(p.aimAngle) * speed,
       radius: secW.boomerang || secW.ricochet ? 12 : 8,
@@ -1462,13 +2350,13 @@ export class MetroidvaniaEngine {
       ricochet: !!secW.ricochet,
       aoeRadius: secW.aoeRadius,
       originX: p.x,
-      originY: p.y - 30,
+      originY: p.y - 36,
       hitIds: [],
       bounces: 0,
     });
 
     soundEngine.playSfx("ranged", 0.52);
-    this.spawnBurst(p.x + p.facing * 22, p.y - 30, secW.arcColor, 6);
+    this.spawnBurst(p.x + p.facing * 22, p.y - 36, secW.arcColor, 6);
   }
 
   private damageEnemy(
@@ -1637,12 +2525,13 @@ export class MetroidvaniaEngine {
       } else {
         p.parryTimer = 0;
         p.invulnTimer = 0.42;
-        this.hitStopTimer = 0.05;
-        this.shakeTimer = 0.18;
+        p.dashCooldown = 0; // Reset DASH cooldown instantly on Perfect Parry!
+        this.hitStopTimer = 0.07; // 70ms crisp Perfect Parry freeze-frame!
+        this.shakeTimer = 0.2;
         this.shakeIntensity = 7;
-        soundEngine.playSfx("parry", 0.82);
-        this.spawnBurst(p.x + p.facing * 20, p.y - 30, "#fde047", 28);
-        this.addFloatingText(p.x, p.y - 68, "PARRY STAGGER!", "#fde047", 1.38);
+        soundEngine.playSfx("parry", 0.85);
+        this.spawnPerfectParryVfx(p.x + p.facing * 20, p.y - 30);
+        this.addFloatingText(p.x, p.y - 68, "PERFECT PARRY!", "#fde047", 1.38);
         if (attacker) {
           attacker.state = "stunned";
           attacker.animPhase = "STAGGERED";
@@ -2151,6 +3040,10 @@ export class MetroidvaniaEngine {
     const isUnparryable = move.telegraph === "unparryable";
     for (const p of this.players) {
       if (!p.active || p.downed) continue;
+      // Low-profile Tactical Slide cleanly ducks underneath high horizontal enemy swings!
+      if (p.isSliding && move.kind !== "shockwave_slam" && move.kind !== "swoop_dive") {
+        continue;
+      }
       if (Math.abs(p.x - (e.x + e.facing * 42)) < reach && Math.abs(p.y - e.y) < 86) {
         e.attackHitDealt = true;
         this.damagePlayer(p, move.damage, e.x, e, isUnparryable);
@@ -2207,22 +3100,37 @@ export class MetroidvaniaEngine {
         }
       }
 
+      // Helper: exact player hurtbox check using dynamic 50% height during Tactical Slide!
+      const hitsPlayerBox = (p: PlayerState): boolean => {
+        const curH = this.getPlayerHeight(p);
+        const topY = p.y - curH;
+        const botY = p.y;
+        const halfW = PLAYER_W * 0.5 + pr.radius;
+        return (
+          Math.abs(p.x - pr.x) <= halfW &&
+          pr.y + pr.radius >= topY &&
+          pr.y - pr.radius <= botY
+        );
+      };
+
       // Hit checks
       if (pr.owner === "enemy") {
         for (const p of this.players) {
           if (!p.active || p.downed) continue;
-          if (Math.hypot(p.x - pr.x, p.y - 28 - pr.y) < pr.radius + 22) {
+          if (hitsPlayerBox(p)) {
             if (p.parryTimer > 0) {
-              // Reflect projectile cleanly!
+              // Perfect Parry reflects projectile back at 1.5x speed + 70ms freeze + resets dashCooldown!
               pr.owner = p.id === 1 ? "p1" : "p2";
-              pr.vx = -pr.vx * 1.4;
-              pr.vy = -pr.vy * 1.4;
+              pr.vx = -pr.vx * 1.5;
+              pr.vy = -pr.vy * 1.5;
               pr.damage = Math.round(pr.damage * 1.8);
               pr.color = "#fde047";
               p.parryTimer = 0;
-              this.hitStopTimer = 0.045;
-              soundEngine.playSfx("parry", 0.78);
-              this.addFloatingText(p.x, p.y - 64, "REFLECTED!", "#fde047", 1.25);
+              p.dashCooldown = 0;
+              this.hitStopTimer = 0.07;
+              soundEngine.playSfx("parry", 0.85);
+              this.spawnPerfectParryVfx(pr.x, pr.y);
+              this.addFloatingText(p.x, p.y - 64, "REFLECTED 1.5x!", "#fde047", 1.28);
             } else {
               this.damagePlayer(p, pr.damage, pr.x);
               this.projectiles.splice(i, 1);
@@ -2233,6 +3141,44 @@ export class MetroidvaniaEngine {
       } else {
         const srcP = pr.owner === "p1" ? 1 : 2;
         let removed = false;
+
+        // PvP Projectile Check (Sparring & 1v1 Duel) — Sliding cleanly ducks under mid-height shots!
+        if (this.pvpMode !== "coop") {
+          const opp = this.players[srcP === 1 ? 1 : 0];
+          const oppKey = `p${opp.id}`;
+          if (opp.active && !opp.downed && opp.hp > 0 && !pr.hitIds.includes(oppKey) && hitsPlayerBox(opp)) {
+            if (opp.parryTimer > 0) {
+              // Perfect Parry reflects PvP projectile straight back at 1.5x speed!
+              pr.owner = opp.id === 1 ? "p1" : "p2";
+              pr.vx = -pr.vx * 1.5;
+              pr.vy = -pr.vy * 1.5;
+              pr.damage = Math.round(pr.damage * 1.4);
+              pr.color = "#fde047";
+              pr.hitIds = [];
+              opp.parryTimer = 0;
+              opp.dashCooldown = 0;
+              this.hitStopTimer = 0.07;
+              soundEngine.playSfx("parry", 0.85);
+              this.spawnPerfectParryVfx(pr.x, pr.y);
+              this.addFloatingText(opp.x, opp.y - 66, "REFLECTED!", "#fde047", 1.3);
+              continue;
+            } else {
+              pr.hitIds.push(oppKey);
+              this.damagePlayerPvp(
+                opp,
+                this.players[srcP - 1],
+                Math.max(10, Math.round(pr.damage * 0.65)),
+                "forward",
+                false
+              );
+              if (!pr.pierce) {
+                this.projectiles.splice(i, 1);
+                continue;
+              }
+            }
+          }
+        }
+
         for (const e of this.enemies) {
           if (e.dead || pr.hitIds.includes(e.id)) continue;
           if (Math.abs(e.x - pr.x) < e.w * 0.5 + pr.radius && Math.abs(e.y - e.h * 0.5 - pr.y) < e.h * 0.5 + pr.radius) {
@@ -2372,7 +3318,10 @@ export class MetroidvaniaEngine {
     return {
       tick: this.tick,
       roomId: this.roomId,
-      biome: this.getRoom().biome,
+      biome: this.getActiveBiome(),
+      pvpMode: this.pvpMode,
+      duelState: { ...this.duelState },
+      clashEvent: this.clashEvent ? { ...this.clashEvent } : null,
       players: [this.players[0], this.players[1]],
       enemies: this.enemies,
       projectiles: this.projectiles,
@@ -2395,9 +3344,24 @@ export class MetroidvaniaEngine {
     const changedRoom = this.roomId !== snap.roomId;
     this.tick = snap.tick;
     this.roomId = snap.roomId;
+    if (snap.pvpMode) this.pvpMode = snap.pvpMode;
+    if (snap.duelState) this.duelState = { ...snap.duelState };
+
+    // Mirror Blade-on-Blade Clash VFX & SFX cleanly on Guest phone!
+    if (snap.clashEvent) {
+      this.clashEvent = { ...snap.clashEvent };
+      if (snap.clashEvent.id !== this.lastGuestClashId) {
+        this.lastGuestClashId = snap.clashEvent.id;
+        this.spawnBladeClashVfx(snap.clashEvent.x, snap.clashEvent.y);
+        soundEngine.playSfx("parry", 0.85);
+      }
+    } else {
+      this.clashEvent = null;
+    }
+
     if (changedRoom) {
       this.roomTransitionFlash = 0.22;
-      soundEngine.setBiomeAudio(snap.biome, snap.activeBoss ? "boss" : "explore");
+      soundEngine.setBiomeAudio(snap.biome, snap.pvpMode === "duel" || snap.activeBoss ? "boss" : "explore");
     } else if (snap.tick % 20 === 0) {
       this.updateDynamicBiomeAudio();
     }

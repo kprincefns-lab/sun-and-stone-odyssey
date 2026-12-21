@@ -15,6 +15,10 @@ export type AnimState =
   | "WALL_SLIDE"
   | "LEDGE_MANTLE"
   | "DASH"
+  | "SLIDE"
+  | "SLIDE_UPPERCUT"
+  | "UP_SLASH"
+  | "DASH_LUNGE"
   | "COMBO_1"
   | "COMBO_2"
   | "COMBO_3"
@@ -23,6 +27,7 @@ export type AnimState =
   | "RANGED_SHOT"
   | "GRAPPLE_ZIP"
   | "PARRY_STANCE"
+  | "PVP_STAGGERED"
   | "HEAL_GOURD"
   | "HURT_RECOIL"
   | "DOWNED_KNEEL";
@@ -458,6 +463,277 @@ export function sampleAnimationPose(
         fArmB: -0.42,
         weapon: 0.72,
       };
+    }
+
+    case "SLIDE": {
+      // Low-profile baseball/shinobi tactical slide:
+      // front leg extended straight forward, back knee tucked low, torso leaned back ~35 deg, weapon swept low behind hip!
+      const jitter = Math.sin(time * 26) * 0.03;
+      return {
+        ...base,
+        pelvisX: 4,
+        pelvisY: 16.5, // drops body height by ~50% so character cleanly ducks under projectiles & 1-tile stone tunnels!
+        scaleX: 1.14,
+        scaleY: 0.86,
+        torso: -0.62 + jitter, // ~35 deg lean back
+        head: 0.36, // eyes locked straight ahead
+        thighF: -1.42, // front leg extended straight forward along ground
+        shinF: 0.08, // anatomical invariant >= 0
+        thighB: 0.28,
+        shinB: 1.66, // back knee tucked low under pelvis
+        uArmF: 0.94, // weapon swept low behind the hip
+        fArmF: -0.22,
+        uArmB: -0.88, // lead balance arm reaching ahead
+        fArmB: -0.36,
+        weapon: 0.78,
+        weaponExtend: 0,
+      };
+    }
+
+    case "SLIDE_UPPERCUT": {
+      // Explosive launcher cancel out of slide: springs from low crouch straight upward into a soaring rising uppercut!
+      return evalKeyframes(
+        [
+          {
+            t: 0,
+            p: {
+              ...base,
+              pelvisX: 4,
+              pelvisY: 13.5,
+              scaleX: 1.14,
+              scaleY: 0.86,
+              torso: 0.42,
+              head: -0.24,
+              thighF: -1.08,
+              shinF: 1.05,
+              thighB: 0.46,
+              shinB: 1.15,
+              uArmF: 0.92,
+              fArmF: -0.22,
+              uArmB: 0.56,
+              fArmB: -0.88,
+              weapon: 0.88,
+            },
+          },
+          {
+            t: 0.38,
+            p: {
+              ...base,
+              pelvisX: 13,
+              pelvisY: -6.2,
+              scaleX: 0.88,
+              scaleY: 1.18,
+              torso: -0.34,
+              head: -0.18,
+              thighF: -1.12,
+              shinF: 1.24,
+              thighB: 0.42,
+              shinB: 0.14,
+              uArmF: -2.76, // blazing vertical rising sword-uppercut!
+              fArmF: -0.06,
+              uArmB: 0.96,
+              fArmB: -0.58,
+              weapon: -0.96,
+              weaponExtend: 0,
+            },
+          },
+          {
+            t: 0.78,
+            p: {
+              ...base,
+              pelvisX: 9,
+              pelvisY: -3.2,
+              scaleX: 0.94,
+              scaleY: 1.08,
+              torso: -0.22,
+              head: -0.10,
+              thighF: -0.84,
+              shinF: 0.96,
+              thighB: 0.44,
+              shinB: 0.24,
+              uArmF: -2.46,
+              fArmF: -0.22,
+              uArmB: 0.78,
+              fArmB: -0.66,
+              weapon: -0.78,
+            },
+          },
+          {
+            t: 1,
+            p: {
+              ...base,
+              pelvisX: 2,
+              pelvisY: -0.5,
+              torso: -0.06,
+              uArmF: -1.7,
+              fArmF: -0.45,
+              weapon: -0.45,
+            },
+          },
+        ],
+        stateProgress
+      );
+    }
+
+    case "UP_SLASH": {
+      // Crisp Silksong overhead upward crescent swipe for flying foes & aerial juggles!
+      return evalKeyframes(
+        [
+          {
+            t: 0,
+            p: {
+              ...base,
+              pelvisX: -2,
+              pelvisY: 3.5,
+              scaleX: 1.06,
+              scaleY: 0.94,
+              torso: 0.22,
+              head: -0.22,
+              thighF: -0.48,
+              shinF: 0.56,
+              thighB: 0.36,
+              shinB: 0.34,
+              uArmF: -0.45,
+              fArmF: -0.58,
+              uArmB: 0.48,
+              fArmB: -0.78,
+              weapon: 0.35,
+            },
+          },
+          {
+            t: 0.38,
+            p: {
+              ...base,
+              pelvisX: 3,
+              pelvisY: -4.2,
+              scaleX: 0.92,
+              scaleY: 1.12,
+              torso: -0.34,
+              head: -0.28,
+              thighF: -0.54,
+              shinF: 0.44,
+              thighB: 0.44,
+              shinB: 0.22,
+              uArmF: -2.86, // razor-high overhead arc
+              fArmF: -0.10,
+              uArmB: 0.84,
+              fArmB: -0.65,
+              weapon: -0.88,
+              weaponExtend: 0,
+            },
+          },
+          {
+            t: 0.78,
+            p: {
+              ...base,
+              pelvisX: 2,
+              pelvisY: -1.8,
+              torso: -0.20,
+              head: -0.16,
+              uArmF: -2.55,
+              fArmF: -0.28,
+              uArmB: 0.72,
+              fArmB: -0.70,
+              weapon: -0.68,
+            },
+          },
+          {
+            t: 1,
+            p: {
+              ...base,
+              pelvisY: 0,
+              torso: -0.04,
+              uArmF: -1.65,
+              fArmF: -0.52,
+              weapon: -0.35,
+            },
+          },
+        ],
+        stateProgress
+      );
+    }
+
+    case "DASH_LUNGE": {
+      // High-speed forward piercing dash-strike with full horizontal reach!
+      return evalKeyframes(
+        [
+          {
+            t: 0,
+            p: {
+              ...base,
+              pelvisX: 4,
+              pelvisY: 5.5,
+              scaleX: 1.16,
+              scaleY: 0.88,
+              torso: 0.52,
+              head: -0.38,
+              thighF: -0.96,
+              shinF: 0.92,
+              thighB: 0.84,
+              shinB: 0.24,
+              uArmF: 0.84,
+              fArmF: -1.35,
+              uArmB: 0.92,
+              fArmB: -0.68,
+              weapon: 0.92,
+            },
+          },
+          {
+            t: 0.36,
+            p: {
+              ...base,
+              pelvisX: 15,
+              pelvisY: 4.5,
+              scaleX: 1.22,
+              scaleY: 0.86,
+              torso: 0.56,
+              head: -0.40,
+              thighF: -0.98,
+              shinF: 0.72,
+              thighB: 0.96,
+              shinB: 0.14,
+              uArmF: -1.78,
+              fArmF: -0.04,
+              uArmB: 1.04,
+              fArmB: -0.55,
+              weapon: 1.44, // level piercing lance!
+              weaponExtend: 0,
+            },
+          },
+          {
+            t: 0.78,
+            p: {
+              ...base,
+              pelvisX: 10,
+              pelvisY: 3.5,
+              scaleX: 1.08,
+              scaleY: 0.94,
+              torso: 0.40,
+              head: -0.28,
+              thighF: -0.78,
+              shinF: 0.68,
+              thighB: 0.76,
+              shinB: 0.22,
+              uArmF: -1.58,
+              fArmF: -0.18,
+              weapon: 1.32,
+            },
+          },
+          {
+            t: 1,
+            p: {
+              ...base,
+              pelvisX: 3,
+              pelvisY: 1.5,
+              torso: 0.20,
+              uArmF: -0.88,
+              fArmF: -0.46,
+              weapon: 0.65,
+            },
+          },
+        ],
+        stateProgress
+      );
     }
 
     case "COMBO_1": {
@@ -1063,6 +1339,29 @@ export function sampleAnimationPose(
         thighB: 0.42,
         shinB: 0.32,
         weapon: -0.78,
+      };
+    }
+
+    case "PVP_STAGGERED": {
+      // Wide-armed parried/staggered recoil with dazed head sway!
+      const sway = Math.sin(time * 14) * 0.08;
+      return {
+        ...base,
+        pelvisX: -5,
+        pelvisY: 3.2,
+        scaleX: 0.96,
+        scaleY: 1.04,
+        torso: -0.44 + sway,
+        head: -0.32 - sway,
+        uArmF: 0.96 + sway,
+        fArmF: -0.35,
+        uArmB: -1.25 - sway,
+        fArmB: -0.45,
+        thighF: -0.32,
+        shinF: 0.48,
+        thighB: 0.36,
+        shinB: 0.42,
+        weapon: 0.65,
       };
     }
 

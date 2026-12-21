@@ -252,6 +252,7 @@ export class HeroRigInstance {
     onGround: boolean;
     dashingOrGrappling: boolean;
     isSprinting?: boolean;
+    isSliding?: boolean;
     jumpPhase?: string;
     aimAngle?: number;
     dt: number;
@@ -268,11 +269,15 @@ export class HeroRigInstance {
       this.blendDuration =
         params.animState.startsWith("COMBO_") ||
         params.animState === "DASH" ||
+        params.animState === "SLIDE" ||
+        params.animState === "SLIDE_UPPERCUT" ||
+        params.animState === "UP_SLASH" ||
+        params.animState === "DASH_LUNGE" ||
         params.animState === "JUMP_LAUNCH" ||
         params.animState === "DOUBLE_JUMP_FLIP" ||
         params.animState === "LAND_SQUASH"
-          ? 0.055
-          : 0.095;
+          ? 0.05
+          : 0.09;
     }
 
     let targetPose = sampleAnimationPose(
@@ -315,12 +320,19 @@ export class HeroRigInstance {
       this.blendedPose
     );
 
-    // Violent cape snap impulse during the snap phase of combo swings!
-    const isComboSnap =
-      params.animState.startsWith("COMBO_") &&
-      params.animProgress >= 0.18 &&
-      params.animProgress <= 0.58;
-    const slashImpulse = isComboSnap ? (params.animState === "COMBO_3" ? 1.55 : 1.0) : 0;
+    // Violent cape snap impulse during the snap phase of combo/uppercut/lunge swings!
+    const isAttackSnap =
+      (params.animState.startsWith("COMBO_") ||
+        params.animState === "SLIDE_UPPERCUT" ||
+        params.animState === "UP_SLASH" ||
+        params.animState === "DASH_LUNGE") &&
+      params.animProgress >= 0.14 &&
+      params.animProgress <= 0.62;
+    const slashImpulse = isAttackSnap
+      ? params.animState === "COMBO_3" || params.animState === "SLIDE_UPPERCUT"
+        ? 1.55
+        : 1.05
+      : 0;
 
     this.cape.update(
       solved.capeX,
@@ -332,6 +344,7 @@ export class HeroRigInstance {
       params.dt,
       {
         isSprinting: params.isSprinting || params.animState === "SPRINT",
+        isSliding: params.isSliding || params.animState === "SLIDE",
         jumpPhase: params.jumpPhase,
         slashImpulse,
       }

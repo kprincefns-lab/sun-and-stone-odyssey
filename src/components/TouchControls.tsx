@@ -18,6 +18,7 @@ export interface TouchInputRef {
   jumpHeld: boolean;
   jumpPressed: boolean;
   dashPressed: boolean;
+  slidePressed?: boolean;
   atk1Pressed: boolean;
   atk2Pressed: boolean;
   grapplePressed: boolean;
@@ -45,6 +46,8 @@ export function TouchControls({
 }: Props) {
   const stickPointerId = useRef<number | null>(null);
   const stickCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const wasDownRef = useRef(false);
+  const lastDownFlickMs = useRef(0);
   const [knob, setKnob] = useState<{ x: number; y: number; active: boolean }>({
     x: 0,
     y: 0,
@@ -76,6 +79,7 @@ export function TouchControls({
     if (e.pointerId !== stickPointerId.current) return;
     e.preventDefault();
     stickPointerId.current = null;
+    wasDownRef.current = false;
     inputRef.current.moveX = 0;
     inputRef.current.moveY = 0;
     setKnob({ x: 0, y: 0, active: false });
@@ -91,6 +95,24 @@ export function TouchControls({
     const ky = dist > 2 ? Math.sin(ang) * clamped : 0;
     const nx = Math.abs(kx / maxRadius) > 0.14 ? kx / maxRadius : 0;
     const ny = Math.abs(ky / maxRadius) > 0.22 ? ky / maxRadius : 0;
+
+    // Quick double-flick Down: triggers Slide when sprinting sideways, or snappy Drop-Through when centered!
+    const isDown = ny > 0.65;
+    if (isDown && !wasDownRef.current) {
+      const now = performance.now();
+      if (now - lastDownFlickMs.current < 280) {
+        if (Math.abs(nx) >= 0.3) {
+          inputRef.current.slidePressed = true;
+        } else {
+          inputRef.current.jumpPressed = true;
+        }
+        lastDownFlickMs.current = 0;
+      } else {
+        lastDownFlickMs.current = now;
+      }
+    }
+    wasDownRef.current = isDown;
+
     inputRef.current.moveX = nx;
     inputRef.current.moveY = ny;
     setKnob({ x: kx, y: ky, active: true });
@@ -161,8 +183,8 @@ export function TouchControls({
           }`}
           style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
         />
-        <span className="pointer-events-none absolute -top-4 text-[9px] font-bold tracking-wider text-amber-200/60 uppercase">
-          Move / Pogo ↓
+        <span className="pointer-events-none absolute -top-4 whitespace-nowrap text-[9px] font-bold tracking-wider text-amber-200/60 uppercase">
+          Move / Slide ↓+Dash
         </span>
       </div>
 

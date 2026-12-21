@@ -213,19 +213,24 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
     const prog = Math.max(0, Math.min(1, 1 - arc.timer / Math.max(0.001, arc.maxTimer)));
     const pal = getSlashPalette(arc.weaponId, arc.color, arc.isEnemy);
 
-    // Thrust weapons (Zulu Iklwa) on horizontal Hit 1/2 get sharp needle-pierce shock-cones!
-    if (arc.weaponStyle === "thrust" && arc.dir !== "down" && !arc.isPogo && arc.comboStep !== 3) {
+    // Thrust weapons (Zulu Iklwa) & Dash-Lunge get sharp needle-pierce shock-cones!
+    if (
+      arc.attackDir === "dash_lunge" ||
+      (arc.weaponStyle === "thrust" && arc.dir !== "down" && arc.attackDir !== "up" && arc.attackDir !== "slide_uppercut" && !arc.isPogo && arc.comboStep !== 3)
+    ) {
       drawThrustShockCone(ctx, arc, prog, pal);
       continue;
     }
 
     const alpha = Math.max(0, 1 - Math.pow(prog, 1.55));
     const combo = arc.comboStep ?? 1;
-    const isPogo = !!arc.isPogo || arc.dir === "down";
-    const isHit2 = !isPogo && (combo === 2 || arc.dir === "up");
-    const isHit3 = !isPogo && combo === 3;
+    const isPogo = !!arc.isPogo || arc.dir === "down" || arc.attackDir === "down";
+    const isUpSlash = arc.attackDir === "up";
+    const isSlideUppercut = arc.attackDir === "slide_uppercut";
+    const isHit2 = !isPogo && !isUpSlash && !isSlideUppercut && (combo === 2 || arc.dir === "up");
+    const isHit3 = !isPogo && !isUpSlash && !isSlideUppercut && combo === 3;
 
-    // Distinct sweep geometry per combo hit!
+    // Distinct sweep geometry per attack direction & combo hit!
     let startAng = -1.35;
     let endAng = 1.05;
     let radius = arc.radius * 0.78;
@@ -243,6 +248,24 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
       ox = 0;
       oy = 14;
       leadBias = 0.5;
+    } else if (isSlideUppercut) {
+      // Blazing rising vertical launcher crescent sweeping straight upward from ground!
+      startAng = 1.25;
+      endAng = -1.85;
+      radius = arc.radius * 0.96;
+      maxThick = 34;
+      ox = 14;
+      oy = -10;
+      leadBias = 0.72;
+    } else if (isUpSlash) {
+      // Crisp Silksong overhead upward crescent arc above the hero!
+      startAng = -2.85;
+      endAng = -0.25;
+      radius = arc.radius * 0.84;
+      maxThick = 28;
+      ox = 6;
+      oy = -18;
+      leadBias = 0.58;
     } else if (isHit2) {
       // Hit 2: Reverse low-front to high-overhead uppercut curve!
       startAng = 1.12;
@@ -422,18 +445,44 @@ export function drawRingBursts(ctx: CanvasRenderingContext2D, rings: RingBurst[]
 
     ctx.save();
     ctx.translate(r.x, r.y);
-    if (r.kind === "double_jump" || r.kind === "pogo") {
+    if (
+      r.kind === "double_jump" ||
+      r.kind === "pogo" ||
+      r.kind === "clash" ||
+      r.kind === "parry_ring"
+    ) {
       ctx.globalCompositeOperation = "lighter";
       ctx.shadowColor = r.color;
-      ctx.shadowBlur = 12;
+      ctx.shadowBlur = r.kind === "clash" ? 22 : 14;
     }
 
-    ctx.globalAlpha = alpha * 0.9;
+    ctx.globalAlpha = alpha * 0.92;
     ctx.strokeStyle = r.color;
-    ctx.lineWidth = (r.kind === "slam_crack" ? 4.2 : 3.0) * (1 - prog * 0.65);
+    ctx.lineWidth = (r.kind === "slam_crack" || r.kind === "clash" ? 4.4 : 3.2) * (1 - prog * 0.62);
     ctx.beginPath();
     ctx.ellipse(0, 0, curR, curR * r.flatY, 0, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Inner bright metallic ring + cross-gleam for Blade Clash & Perfect Parry!
+    if (r.kind === "clash" || r.kind === "parry_ring") {
+      ctx.strokeStyle = r.kind === "clash" ? "#ffffff" : "#FFF8E7";
+      ctx.lineWidth = 2.2 * (1 - prog * 0.5);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, curR * 0.68, curR * 0.68 * r.flatY, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (r.kind === "clash") {
+        const beamLen = curR * 1.35 * (1 - prog * 0.35);
+        ctx.strokeStyle = "#FFF8E7";
+        ctx.lineWidth = 3.2 * (1 - prog);
+        ctx.beginPath();
+        ctx.moveTo(-beamLen, 0);
+        ctx.lineTo(beamLen, 0);
+        ctx.moveTo(0, -beamLen * 0.85);
+        ctx.lineTo(0, beamLen * 0.85);
+        ctx.stroke();
+      }
+    }
 
     // Hit 3 Ground Impact Shockwave Crack lines radiating out along the stone!
     if (r.kind === "slam_crack") {

@@ -7,20 +7,29 @@ import {
   Maximize2,
   QrCode,
   Repeat,
+  RotateCcw,
   Sparkles,
+  Swords,
   Users,
   Volume2,
   VolumeX,
   Zap,
 } from "lucide-react";
-import { BIOMES, ROOM_LIST } from "@/data/worldMap";
+import { BIOMES, ROOM_LIST, type BiomeId } from "@/data/worldMap";
 import { AFFIX_META, RARITY_COLORS, WEAPONS } from "@/data/weapons";
 import { ARTIFACTS } from "@/data/artifactsLore";
 import { soundEngine } from "@/engine/audio";
 import { MetroidvaniaRenderer } from "@/engine/renderer";
 import { exportSaveCode, importSaveCode } from "@/engine/saveSystem";
 import { FIXED_DT, MetroidvaniaEngine } from "@/engine/simulation";
-import { emptyInput, type DiscoveryToast, type PingKind, type PlayerInput } from "@/engine/types";
+import {
+  emptyInput,
+  type DiscoveryToast,
+  type DuelState,
+  type PingKind,
+  type PlayerInput,
+  type PvpMode,
+} from "@/engine/types";
 import { CoopManager, type CoopStatus } from "@/net/coopManager";
 import { CodexModal } from "./CodexModal";
 import { CoopModal } from "./CoopModal";
@@ -31,6 +40,8 @@ interface HudSnapshot {
   roomId: string;
   roomName: string;
   biomeName: string;
+  pvpMode: PvpMode;
+  duelState: DuelState;
   p1Hp: number;
   p1MaxHp: number;
   p1Gourds: number;
@@ -67,6 +78,9 @@ declare global {
         roomId: string;
         coopRole: string;
         coopConnected: boolean;
+        pvpMode: PvpMode;
+        duelState: DuelState;
+        clashEvent: { id: number; x: number; y: number; timer: number } | null;
         p1: {
           x: number;
           y: number;
@@ -75,6 +89,8 @@ declare global {
           secondary: string;
           animState: string;
           comboStep: number;
+          isSliding: boolean;
+          attackDir: string;
         };
         p2: {
           active: boolean;
@@ -83,6 +99,8 @@ declare global {
           hp: number;
           animState: string;
           comboStep: number;
+          isSliding: boolean;
+          attackDir: string;
         };
         enemiesAlive: number;
         openedChests: string[];
@@ -114,6 +132,7 @@ export function GameRoot() {
     jumpHeld: false,
     jumpPressed: false,
     dashPressed: false,
+    slidePressed: false,
     atk1Pressed: false,
     atk2Pressed: false,
     grapplePressed: false,
@@ -144,6 +163,19 @@ export function GameRoot() {
     roomId: "tenoch_plaza",
     roomName: "Tenochtitlan Solar Plaza",
     biomeName: "Causeways of Tenochtitlan",
+    pvpMode: "coop",
+    duelState: {
+      round: 1,
+      p1Score: 0,
+      p2Score: 0,
+      bestOf: 5,
+      arenaBiome: "tenochtitlan",
+      phase: "fighting",
+      phaseTimer: 0,
+      lastRoundWinner: null,
+      matchWinner: null,
+      returnRoomId: "tenoch_plaza",
+    },
     p1Hp: 100,
     p1MaxHp: 100,
     p1Gourds: 3,
@@ -248,6 +280,8 @@ export function GameRoot() {
         if (
           inp.jumpPressed ||
           inp.dashPressed ||
+          inp.slidePressed ||
+          inp.parryPressed ||
           inp.atk1Pressed ||
           inp.atk2Pressed ||
           inp.grapplePressed ||
@@ -284,6 +318,9 @@ export function GameRoot() {
         roomId: engine.roomId,
         coopRole: coop.role,
         coopConnected: coop.connected,
+        pvpMode: engine.pvpMode,
+        duelState: { ...engine.duelState },
+        clashEvent: engine.clashEvent ? { ...engine.clashEvent } : null,
         p1: {
           x: Math.round(engine.players[0].x),
           y: Math.round(engine.players[0].y),
@@ -292,6 +329,8 @@ export function GameRoot() {
           secondary: engine.players[0].secondary.id,
           animState: engine.players[0].animState,
           comboStep: engine.players[0].comboStep,
+          isSliding: engine.players[0].isSliding,
+          attackDir: engine.players[0].attackDir,
         },
         p2: {
           active: engine.players[1].active,
@@ -300,6 +339,8 @@ export function GameRoot() {
           hp: engine.players[1].hp,
           animState: engine.players[1].animState,
           comboStep: engine.players[1].comboStep,
+          isSliding: engine.players[1].isSliding,
+          attackDir: engine.players[1].attackDir,
         },
         enemiesAlive: engine.enemies.filter((e) => !e.dead).length,
         openedChests: [...engine.progress.openedChests],
@@ -318,14 +359,16 @@ export function GameRoot() {
       coop.joinRoom(joinParam.trim());
     }
 
-    // Keyboard Listeners (includes Shift & double-tap Left/Right Full Sprint detection)
+    // Keyboard Listeners (includes Shift & double-tap Left/Right Full Sprint + Down+Shift/S+K/double-tap Down Slide!)
     let lastDirTapCode = "";
     let lastDirTapTime = 0;
     let doubleTapSprinting = false;
+    let lastDownTapTime = 0;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
       const code = e.code;
+      const holdingDown = !!(keysRef.current.KeyS || keysRef.current.ArrowDown);
       if (!keysRef.current[code]) {
         if (code === "KeyA" || code === "ArrowLeft" || code === "KeyD" || code === "ArrowRight") {
           const nowMs = performance.now();
@@ -335,17 +378,42 @@ export function GameRoot() {
           lastDirTapCode = code;
           lastDirTapTime = nowMs;
         }
+        if (code === "KeyS" || code === "ArrowDown") {
+          const nowMs = performance.now();
+          const movingHoriz = !!(
+            keysRef.current.KeyA ||
+            keysRef.current.ArrowLeft ||
+            keysRef.current.KeyD ||
+            keysRef.current.ArrowRight
+          );
+          if (nowMs - lastDownTapTime < 260) {
+            if (movingHoriz) keyPulseRef.current.slidePressed = true;
+            else keyPulseRef.current.jumpPressed = true;
+            lastDownTapTime = 0;
+          } else {
+            lastDownTapTime = nowMs;
+          }
+        }
         if (code === "Space" || code === "KeyW" || code === "ArrowUp" || code === "KeyZ") {
-          keyPulseRef.current.jumpPressed = true;
+          if (code === "Space" && holdingDown && (keysRef.current.KeyA || keysRef.current.KeyD || keysRef.current.ArrowLeft || keysRef.current.ArrowRight)) {
+            keyPulseRef.current.slidePressed = true;
+          } else {
+            keyPulseRef.current.jumpPressed = true;
+          }
         }
         if (code === "KeyJ" || code === "KeyX" || code === "Enter") {
           keyPulseRef.current.atk1Pressed = true;
         }
         if (code === "KeyK" || code === "KeyC") {
-          keyPulseRef.current.atk2Pressed = true;
+          if (holdingDown && code === "KeyK") {
+            keyPulseRef.current.slidePressed = true;
+          } else {
+            keyPulseRef.current.atk2Pressed = true;
+          }
         }
         if (code === "ShiftLeft" || code === "ShiftRight" || code === "KeyL") {
-          keyPulseRef.current.dashPressed = true;
+          if (holdingDown) keyPulseRef.current.slidePressed = true;
+          else keyPulseRef.current.dashPressed = true;
         }
         if (code === "KeyG" || code === "KeyV") {
           keyPulseRef.current.grapplePressed = true;
@@ -423,6 +491,8 @@ export function GameRoot() {
         jumpHeld: t.jumpHeld || !!(k.Space || k.KeyW || k.ArrowUp || k.KeyZ) || gpJump,
         jumpPressed: t.jumpPressed || !!kp.jumpPressed,
         dashPressed: t.dashPressed || !!kp.dashPressed || gpDash,
+        slidePressed: !!t.slidePressed || !!kp.slidePressed,
+        parryPressed: !!kp.parryPressed,
         atk1Pressed: t.atk1Pressed || !!kp.atk1Pressed || gpAtk1,
         atk2Pressed: t.atk2Pressed || !!kp.atk2Pressed || gpAtk2,
         grapplePressed: t.grapplePressed || !!kp.grapplePressed,
@@ -437,6 +507,7 @@ export function GameRoot() {
       // Clear one-shot pulses
       t.jumpPressed = false;
       t.dashPressed = false;
+      t.slidePressed = false;
       t.atk1Pressed = false;
       t.atk2Pressed = false;
       t.grapplePressed = false;
@@ -468,6 +539,8 @@ export function GameRoot() {
         const hasDiscrete =
           localInp.jumpPressed ||
           localInp.dashPressed ||
+          localInp.slidePressed ||
+          localInp.parryPressed ||
           localInp.atk1Pressed ||
           localInp.atk2Pressed ||
           localInp.grapplePressed ||
@@ -495,6 +568,8 @@ export function GameRoot() {
                 ...localInp,
                 jumpPressed: false,
                 dashPressed: false,
+                slidePressed: false,
+                parryPressed: false,
                 atk1Pressed: false,
                 atk2Pressed: false,
                 grapplePressed: false,
@@ -512,6 +587,8 @@ export function GameRoot() {
             ...guestInputRef.current,
             jumpPressed: false,
             dashPressed: false,
+            slidePressed: false,
+            parryPressed: false,
             atk1Pressed: false,
             atk2Pressed: false,
             grapplePressed: false,
@@ -555,7 +632,7 @@ export function GameRoot() {
       if (hudAccum >= 0.085) {
         hudAccum = 0;
         const room = engine.getRoom();
-        const biome = BIOMES[room.biome];
+        const biome = BIOMES[engine.getActiveBiome()];
         const p1 = engine.players[0];
         const p2 = engine.players[1];
         const boss = engine.enemies.find((e) => e.isBoss && !e.dead);
@@ -563,6 +640,8 @@ export function GameRoot() {
           roomId: room.id,
           roomName: room.name,
           biomeName: biome.name,
+          pvpMode: engine.pvpMode,
+          duelState: { ...engine.duelState },
           p1Hp: p1.hp,
           p1MaxHp: p1.maxHp,
           p1Gourds: p1.gourdCharges,
@@ -700,7 +779,7 @@ export function GameRoot() {
               </div>
             </div>
 
-            {/* Co-op Partner Compact Bar + Single-Row Quick Actions */}
+            {/* Co-op / PvP Partner Compact Bar + Live Mode Toggle */}
             {hud.p2Active && (
               <div className="flex flex-nowrap items-center gap-1">
                 <div className="flex items-center gap-1 rounded-lg border border-sky-400/40 bg-slate-950/75 px-1.5 py-0.5 text-[8px] font-extrabold text-sky-200">
@@ -721,26 +800,55 @@ export function GameRoot() {
                     />
                   </div>
                 </div>
-                <button
-                  type="button"
-                  data-testid="btn-warp-partner"
-                  onClick={() => {
-                    keyPulseRef.current.warpPressed = true;
-                  }}
-                  className="flex items-center gap-0.5 rounded-lg border border-amber-400/40 bg-amber-950/80 px-1.5 py-0.5 text-[8px] font-black text-amber-200 active:scale-95"
-                >
-                  <Zap className="h-2.5 w-2.5" /> Warp
-                </button>
-                <button
-                  type="button"
-                  data-testid="btn-trade-weapon"
-                  onClick={() => {
-                    keyPulseRef.current.dropPressed = true;
-                  }}
-                  className="flex items-center gap-0.5 rounded-lg border border-teal-400/40 bg-teal-950/80 px-1.5 py-0.5 text-[8px] font-black text-teal-200 active:scale-95"
-                >
-                  <Repeat className="h-2.5 w-2.5" /> Trade
-                </button>
+                {!isGuest && (
+                  <button
+                    type="button"
+                    data-testid="btn-toggle-pvp-mode"
+                    onClick={() => {
+                      const next: PvpMode =
+                        hud.pvpMode === "coop"
+                          ? "sparring"
+                          : hud.pvpMode === "sparring"
+                            ? "duel"
+                            : "coop";
+                      engineRef.current?.setPvpMode(next);
+                    }}
+                    className={`flex items-center gap-0.5 rounded-lg border px-1.5 py-0.5 text-[8px] font-black uppercase active:scale-95 ${
+                      hud.pvpMode === "duel"
+                        ? "border-rose-400 bg-rose-950/85 text-rose-200"
+                        : hud.pvpMode === "sparring"
+                          ? "border-amber-400 bg-amber-950/85 text-amber-200"
+                          : "border-emerald-400/50 bg-emerald-950/80 text-emerald-200"
+                    }`}
+                  >
+                    <Swords className="h-2.5 w-2.5" />
+                    {hud.pvpMode === "duel" ? "Duel" : hud.pvpMode === "sparring" ? "PvP" : "Co-op"}
+                  </button>
+                )}
+                {hud.pvpMode !== "duel" && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="btn-warp-partner"
+                      onClick={() => {
+                        keyPulseRef.current.warpPressed = true;
+                      }}
+                      className="flex items-center gap-0.5 rounded-lg border border-amber-400/40 bg-amber-950/80 px-1.5 py-0.5 text-[8px] font-black text-amber-200 active:scale-95"
+                    >
+                      <Zap className="h-2.5 w-2.5" /> Warp
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-trade-weapon"
+                      onClick={() => {
+                        keyPulseRef.current.dropPressed = true;
+                      }}
+                      className="flex items-center gap-0.5 rounded-lg border border-teal-400/40 bg-teal-950/80 px-1.5 py-0.5 text-[8px] font-black text-teal-200 active:scale-95"
+                    >
+                      <Repeat className="h-2.5 w-2.5" /> Trade
+                    </button>
+                  </>
+                )}
                 {(["secret", "loot", "heal", "boss"] as PingKind[]).map((pk) => (
                   <button
                     key={pk}
@@ -757,17 +865,47 @@ export function GameRoot() {
             )}
           </div>
 
-          {/* TOP-CENTER: Sleek 1-Line Room Banner + Boss HP Bar */}
-          <div className="hidden max-w-[200px] flex-col items-center gap-1 sm:flex">
-            <div className="max-w-full rounded-full border border-amber-400/30 bg-slate-950/75 px-3 py-0.5 text-center backdrop-blur-md">
-              <span
-                data-testid="hud-room-name"
-                className="block truncate whitespace-nowrap text-[9px] font-black tracking-wider text-amber-200 uppercase"
+          {/* TOP-CENTER: 1v1 DUEL SCOREBOARD (P1 0 — 0 P2) OR Sleek 1-Line Room Banner + Boss HP */}
+          <div className="flex max-w-[230px] flex-col items-center gap-1">
+            {hud.pvpMode === "duel" ? (
+              <div
+                data-testid="duel-scoreboard"
+                className="flex items-center gap-2 rounded-full border border-rose-400/60 bg-slate-950/85 px-3 py-1 shadow-lg backdrop-blur-md"
               >
-                {hud.roomName}
-              </span>
-            </div>
-            {hud.activeBoss && (
+                <span className="text-[10px] font-black text-teal-300">P1</span>
+                <span
+                  data-testid="duel-score-p1"
+                  className="font-mono text-sm font-black text-white"
+                >
+                  {hud.duelState.p1Score}
+                </span>
+                <span className="text-[9px] font-black tracking-widest text-rose-300 uppercase">
+                  — R{hud.duelState.round} —
+                </span>
+                <span
+                  data-testid="duel-score-p2"
+                  className="font-mono text-sm font-black text-white"
+                >
+                  {hud.duelState.p2Score}
+                </span>
+                <span className="text-[10px] font-black text-amber-300">P2</span>
+              </div>
+            ) : (
+              <div className="hidden max-w-full items-center gap-1.5 rounded-full border border-amber-400/30 bg-slate-950/75 px-3 py-0.5 text-center backdrop-blur-md sm:flex">
+                <span
+                  data-testid="hud-room-name"
+                  className="block truncate whitespace-nowrap text-[9px] font-black tracking-wider text-amber-200 uppercase"
+                >
+                  {hud.roomName}
+                </span>
+                {hud.pvpMode === "sparring" && (
+                  <span className="rounded bg-rose-500/30 px-1 text-[8px] font-black text-rose-200 uppercase">
+                    PvP
+                  </span>
+                )}
+              </div>
+            )}
+            {hud.activeBoss && hud.pvpMode !== "duel" && (
               <div className="w-52 rounded-lg border border-rose-500/60 bg-slate-950/85 px-2.5 py-1 shadow-lg">
                 <div className="flex justify-between text-[9px] font-black text-rose-300 uppercase">
                   <span className="truncate">{hud.activeBoss.title}</span>
@@ -839,7 +977,7 @@ export function GameRoot() {
               type="button"
               data-testid="btn-open-coop"
               onClick={() => setCoopOpen(true)}
-              title="2-Player QR Co-op"
+              title="2-Player QR Co-op & PvP Duel"
               className={`flex items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[10px] font-black backdrop-blur-md ${
                 coopStatus.connected
                   ? "border-emerald-400 bg-emerald-950/85 text-emerald-200"
@@ -950,6 +1088,63 @@ export function GameRoot() {
         </header>
       )}
 
+      {/* 1v1 DUEL ROUND-END BANNER & MATCH VICTORY REMATCH OVERLAY */}
+      {started && hud.pvpMode === "duel" && hud.duelState.phase === "round_end" && (
+        <div className="pointer-events-none fixed left-1/2 top-1/3 z-30 -translate-x-1/2 -translate-y-1/2">
+          <div className="rounded-2xl border border-amber-300/70 bg-slate-950/90 px-6 py-3 text-center shadow-2xl backdrop-blur-md">
+            <div className="text-[10px] font-black tracking-widest text-amber-300 uppercase">
+              Round {hud.duelState.round} Complete
+            </div>
+            <div className="mt-0.5 text-xl font-black text-white">
+              PLAYER {hud.duelState.lastRoundWinner} WINS!
+            </div>
+            <div className="mt-1 font-mono text-xs font-bold text-slate-300">
+              P1 {hud.duelState.p1Score} — {hud.duelState.p2Score} P2 • Next round starting...
+            </div>
+          </div>
+        </div>
+      )}
+
+      {started && hud.pvpMode === "duel" && hud.duelState.phase === "match_over" && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
+          <div
+            data-testid="duel-match-over"
+            className="w-full max-w-sm rounded-2xl border border-amber-400/60 bg-slate-950/95 p-5 text-center shadow-2xl"
+          >
+            <div className="text-[10px] font-black tracking-widest text-rose-300 uppercase">
+              Best-of-5 1v1 Duel Complete
+            </div>
+            <h2 className="mt-1 bg-gradient-to-r from-amber-200 via-yellow-300 to-orange-400 bg-clip-text text-2xl font-black text-transparent">
+              PLAYER {hud.duelState.matchWinner} CHAMPION!
+            </h2>
+            <div className="mt-2 font-mono text-lg font-black text-white">
+              P1 {hud.duelState.p1Score} — {hud.duelState.p2Score} P2
+            </div>
+            {!isGuest ? (
+              <div className="mt-4 flex items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="btn-duel-rematch"
+                  onClick={() => engineRef.current?.rematchDuel()}
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 px-5 py-2 text-xs font-black text-slate-950 uppercase shadow-lg active:scale-95"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> 1-Tap Rematch
+                </button>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.setPvpMode("coop")}
+                  className="rounded-xl border border-slate-600 bg-slate-800 px-4 py-2 text-xs font-bold text-slate-200 uppercase"
+                >
+                  Exit to Co-op
+                </button>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-slate-400">Waiting for Host to start Rematch...</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* DISCOVERY TOASTS (Cleanly positioned below top HUD with zero overlap) */}
       {started && hud.toasts.length > 0 && (
         <div className="pointer-events-none fixed left-1/2 top-[60px] z-30 flex -translate-x-1/2 flex-col items-center gap-1">
@@ -1006,7 +1201,7 @@ export function GameRoot() {
           inputRef={touchInputRef}
           interactHint={localHint}
           gourdCharges={hud.p1Gourds}
-          hasGrapple={hud.unlockedRelics.includes("grapple")}
+          hasGrapple={hud.unlockedRelics.includes("grapple") || hud.pvpMode === "duel"}
           hasSlam={hud.unlockedRelics.includes("slam")}
           onUnlockAudio={unlockAudio}
         />
@@ -1017,13 +1212,13 @@ export function GameRoot() {
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-[3px]">
           <div className="w-full max-w-xl rounded-2xl border border-amber-400/50 bg-slate-950/90 p-5 text-center shadow-2xl">
             <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/40 bg-amber-500/15 px-3 py-0.5 text-[10px] font-black tracking-widest text-amber-300 uppercase">
-              <Sparkles className="h-3 w-3" /> 2-Player Cross-Phone Metroidvania
+              <Sparkles className="h-3 w-3" /> 2-Player Cross-Phone Metroidvania &amp; 1v1 Duel
             </div>
             <h1 className="mt-2 bg-gradient-to-r from-amber-200 via-yellow-400 to-orange-400 bg-clip-text text-3xl font-black tracking-tight text-transparent sm:text-4xl">
               SUN &amp; STONE: ODYSSEY
             </h1>
             <p className="mt-1.5 text-xs text-slate-300">
-              Fluid Silksong acrobatics &amp; Dead Cells combat across Tenochtitlan, Tikal, Great Zimbabwe, Meroë, Benin &amp; Lalibela.
+              Fluid Silksong acrobatics, Tactical Slides &amp; Dead Cells combat across Tenochtitlan, Tikal, Great Zimbabwe, Meroë, Benin &amp; Lalibela.
             </p>
 
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
@@ -1047,7 +1242,7 @@ export function GameRoot() {
                 }}
                 className="flex items-center gap-1.5 rounded-xl border border-sky-400/60 bg-sky-500/20 px-4 py-2.5 text-xs font-black tracking-wider text-sky-200 uppercase active:scale-95"
               >
-                <QrCode className="h-4 w-4" /> Host 2P Co-op (QR)
+                <QrCode className="h-4 w-4" /> Host 2P Co-op / Duel (QR)
               </button>
             </div>
 
@@ -1071,11 +1266,11 @@ export function GameRoot() {
             </div>
 
             <div className="mt-3 text-[10px] text-slate-400">
-              Touch Controls or Keyboard: <span className="text-amber-200">WASD/Arrows</span> Move •{" "}
-              <span className="text-amber-200">Space</span> Jump/Wall-Jump •{" "}
-              <span className="text-amber-200">J</span> Strike/Pogo •{" "}
+              Touch or Keyboard: <span className="text-amber-200">WASD</span> Move •{" "}
+              <span className="text-amber-200">S+Shift</span> Slide •{" "}
+              <span className="text-amber-200">Space</span> Jump •{" "}
+              <span className="text-amber-200">J</span> Strike/Up/Pogo •{" "}
               <span className="text-amber-200">K</span> Bow/Parry •{" "}
-              <span className="text-amber-200">Shift</span> Dash •{" "}
               <span className="text-amber-200">E</span> Interact
             </div>
           </div>
@@ -1087,6 +1282,11 @@ export function GameRoot() {
         open={coopOpen}
         onClose={() => setCoopOpen(false)}
         coopStatus={coopStatus}
+        pvpMode={hud.pvpMode}
+        duelBiome={hud.duelState.arenaBiome}
+        onSelectMode={(mode: PvpMode, arenaBiome?: BiomeId) => {
+          engineRef.current?.setPvpMode(mode, arenaBiome);
+        }}
         onHost={handleHostCoop}
         onJoin={handleJoinCoop}
         onDisconnect={() => {

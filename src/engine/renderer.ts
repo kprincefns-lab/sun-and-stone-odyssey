@@ -83,7 +83,8 @@ export class MetroidvaniaRenderer {
   ) {
     this.time += dt;
     const room = engine.getRoom();
-    const biome = BIOMES[room.biome];
+    const activeBiomeId = engine.getActiveBiome();
+    const biome = BIOMES[activeBiomeId];
     const worldW = room.cols * TILE_SIZE;
     const worldH = ROOM_ROWS * TILE_SIZE;
 
@@ -93,7 +94,7 @@ export class MetroidvaniaRenderer {
     const viewW = canvasW / scale;
     const viewH = canvasH / scale;
 
-    // Smooth camera tracking with look-ahead & boss framing
+    // Smooth camera tracking with look-ahead, boss framing & symmetrical 1v1 Duel framing
     const focusP = engine.players[localPlayerId - 1].active
       ? engine.players[localPlayerId - 1]
       : engine.players[0];
@@ -103,7 +104,10 @@ export class MetroidvaniaRenderer {
     let targetCamX = focusP.x + focusP.facing * 65 - viewW * 0.5;
     let targetCamY = focusP.y - 52 - viewH * 0.54;
 
-    if (activeBoss) {
+    if (engine.pvpMode === "duel" && otherP.active) {
+      targetCamX = (focusP.x + otherP.x) * 0.5 - viewW * 0.5;
+      targetCamY = Math.min(worldH - viewH, (focusP.y + otherP.y) * 0.5 - viewH * 0.58);
+    } else if (activeBoss) {
       targetCamX = (focusP.x * 0.6 + activeBoss.x * 0.4) - viewW * 0.5;
       targetCamY = Math.min(worldH - viewH, focusP.y - viewH * 0.62);
     } else if (otherP.active && Math.hypot(otherP.x - focusP.x, otherP.y - focusP.y) < viewW * 0.62) {
@@ -169,13 +173,13 @@ export class MetroidvaniaRenderer {
     ctx.translate(-Math.round(engine.cameraX + shakeX), -Math.round(engine.cameraY + shakeY));
 
     // 2b. Soft diagonal sunbeams / god-rays behind architecture
-    this.atmosphere.drawGodRays(ctx, engine, room.biome, this.time);
+    this.atmosphere.drawGodRays(ctx, engine, activeBiomeId, this.time);
 
     // 3a. Darkened mid-ground architectural anchors (pillars, arches, chains) behind elevated platforms
-    this.tileRenderer.drawPlatformAnchors(ctx, engine, room.biome, this.time, (s) => this.getImg(s));
+    this.tileRenderer.drawPlatformAnchors(ctx, engine, activeBiomeId, this.time, (s) => this.getImg(s));
 
     // 3b. Seamless auto-tiled organic terrain + ornate biome platforms + hand-crafted spikes
-    this.tileRenderer.drawTerrainAndProps(ctx, engine, room.biome, this.time, (s) => this.getImg(s));
+    this.tileRenderer.drawTerrainAndProps(ctx, engine, activeBiomeId, this.time, (s) => this.getImg(s));
 
     // 4. Draw Exit Guides & Living Environmental Props (bending ferns, clay pots, braziers, lanterns)
     this.drawExitMarkers(ctx, engine, biome.accentColor);
@@ -202,7 +206,7 @@ export class MetroidvaniaRenderer {
       }
     }
 
-    // 7. Draw Players + Sprint Wind Streaks + Jump/Slam Ring Bursts
+    // 7. Draw Players + Sprint Wind Streaks + Jump/Slam/Clash Ring Bursts
     drawRingBursts(ctx, engine.ringBursts);
     for (const p of engine.players) {
       if (p.active) this.drawPlayer(ctx, p, engine.players[1].active, dt);
@@ -228,7 +232,7 @@ export class MetroidvaniaRenderer {
       canvasW,
       canvasH,
       engine.cameraX,
-      room.biome,
+      activeBiomeId,
       this.time,
       (s) => this.getImg(s)
     );
@@ -427,6 +431,7 @@ export class MetroidvaniaRenderer {
       onGround: p.onGround,
       dashingOrGrappling: isDashingOrGrappling,
       isSprinting: p.isSprinting,
+      isSliding: p.isSliding,
       jumpPhase: p.jumpPhase,
       aimAngle: p.aimAngle ?? 0,
       dt: Math.max(dt, 1 / 120),
@@ -461,11 +466,11 @@ export class MetroidvaniaRenderer {
       });
     }
 
-    // Ground contact shadow
+    // Ground contact shadow (wider when sliding low)
     ctx.save();
     ctx.fillStyle = "rgba(0,0,0,0.42)";
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y - 1, 18, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x, p.y - 1, p.isSliding ? 25 : 18, 5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -498,24 +503,42 @@ export class MetroidvaniaRenderer {
     drawCutoutSkeleton(ctx, rigId, solved, p.facing, weaponId, (s) => this.getImg(s), {
       cape: rig.cape,
       capeStyle: rig.capeStyle,
-      dashing: isDashingOrGrappling,
+      dashing: isDashingOrGrappling || p.isSliding,
       alpha: heroAlpha,
       hurtFlash: p.hurtFlash > 0,
     });
 
-    // Co-op P1/P2 marker tag & Revive ring
+    // Orbiting golden stun stars above Perfect-Parried PvP opponent!
+    if (p.pvpStaggerTimer > 0) {
+      ctx.save();
+      ctx.fillStyle = "#fde047";
+      ctx.shadowColor = "#f59e0b";
+      ctx.shadowBlur = 8;
+      for (let s = 0; s < 3; s++) {
+        const ang = this.time * 7 + (s * Math.PI * 2) / 3;
+        const sx = p.x + Math.cos(ang) * 18;
+        const sy = p.y - 68 + Math.sin(ang) * 5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Co-op / PvP P1/P2 marker tag & Revive ring
     if (isCoop) {
       ctx.save();
       const tagColor = p.id === 1 ? "#2dd4bf" : "#fbbf24";
+      const tagY = p.isSliding ? p.y - 54 : p.y - 86;
       ctx.fillStyle = "rgba(10, 14, 24, 0.78)";
-      ctx.fillRect(p.x - 16, p.y - 86, 32, 14);
+      ctx.fillRect(p.x - 16, tagY, 32, 14);
       ctx.strokeStyle = tagColor;
       ctx.lineWidth = 1;
-      ctx.strokeRect(p.x - 16, p.y - 86, 32, 14);
+      ctx.strokeRect(p.x - 16, tagY, 32, 14);
       ctx.fillStyle = tagColor;
       ctx.font = "bold 9px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(p.id === 1 ? "P1" : "P2", p.x, p.y - 76);
+      ctx.fillText(p.id === 1 ? "P1" : "P2", p.x, tagY + 10);
       ctx.restore();
     }
 

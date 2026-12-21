@@ -67,7 +67,7 @@ export class CapeClothChain {
     facing: 1 | -1,
     dashingOrGrappling: boolean,
     dt: number,
-    opts?: { isSprinting?: boolean; jumpPhase?: string; slashImpulse?: number }
+    opts?: { isSprinting?: boolean; isSliding?: boolean; jumpPhase?: string; slashImpulse?: number }
   ) {
     if (!this.initialized || Math.hypot(anchorX - this.prevAnchorX, anchorY - this.prevAnchorY) > 120) {
       this.reset(anchorX, anchorY, facing);
@@ -76,14 +76,15 @@ export class CapeClothChain {
 
     const stepDt = Math.min(dt, 1 / 30);
     const speedX = Math.abs(vx);
+    const isSliding = !!opts?.isSliding;
     const isSprinting = !!opts?.isSprinting || speedX >= 330;
     const jumpPhase = opts?.jumpPhase ?? "none";
     const slashImpulse = opts?.slashImpulse ?? 0;
-    const speedNorm = Math.min(1.35, speedX / 300);
+    const speedNorm = Math.min(1.45, speedX / 300);
 
     this.phase +=
       stepDt *
-      (3.4 + speedNorm * (isSprinting ? 18.5 : 12.5) + (dashingOrGrappling ? 12 : 0));
+      (3.4 + speedNorm * (isSliding ? 21.0 : isSprinting ? 18.5 : 12.5) + (dashingOrGrappling ? 12 : 0));
 
     // Direction-flip forward whip impulse
     const flipped = facing !== this.prevFacing;
@@ -95,21 +96,22 @@ export class CapeClothChain {
     this.nodes[0].ox = anchorX;
     this.nodes[0].oy = anchorY;
 
-    const damping = dashingOrGrappling ? 0.83 : isSprinting ? 0.86 : 0.89;
-    // Dynamic vertical gravity: horizontal stream on sprint, weightless float at jump apex, dramatic overhead billow in fast freefall!
+    const damping = dashingOrGrappling || isSliding ? 0.83 : isSprinting ? 0.86 : 0.89;
+    // Dynamic vertical gravity: flat horizontal whip on slide, stream on sprint, float at apex, billow in fast fall!
     let gravity = 540;
-    if (dashingOrGrappling) gravity = 90;
+    if (isSliding) gravity = -65;
+    else if (dashingOrGrappling) gravity = 90;
     else if (jumpPhase === "fall" || vy > 180) gravity = -420;
     else if (jumpPhase === "apex") gravity = -160;
     else if (isSprinting) gravity = 155;
 
     // Wind + aerodynamic drag behind character
     const idleWindX = -facing * (95 + Math.sin(this.phase) * 32);
-    const sprintBoost = isSprinting ? 320 : 0;
+    const sprintBoost = isSliding ? 480 : isSprinting ? 320 : 0;
     const runDragX =
-      -vx * (isSprinting ? 1.75 : 1.35) -
+      -vx * (isSliding ? 2.0 : isSprinting ? 1.75 : 1.35) -
       facing * (speedNorm * 240 + sprintBoost + (dashingOrGrappling ? 580 : 0));
-    const totalWindX = speedX > 24 || dashingOrGrappling ? runDragX : idleWindX;
+    const totalWindX = speedX > 24 || dashingOrGrappling || isSliding ? runDragX : idleWindX;
 
     // Vertical billow during freefall vs downward trail on explosive jump launch
     const fallLiftY =
@@ -130,9 +132,9 @@ export class CapeClothChain {
       n.ox = n.x;
       n.oy = n.y;
 
-      // Sinusoidal ribbon wave flutter scaled by horizontal speed + violent snap during sprint/combo
-      const waveAmp = (48 + speedNorm * (isSprinting ? 235 : 165) + (dashingOrGrappling ? 120 : 0)) * frac;
-      const waveY = Math.sin(this.phase - i * (isSprinting ? 1.25 : 1.0)) * waveAmp;
+      // Sinusoidal ribbon wave flutter scaled by horizontal speed + violent snap during sprint/combo/slide
+      const waveAmp = (48 + speedNorm * (isSliding ? 140 : isSprinting ? 235 : 165) + (dashingOrGrappling ? 120 : 0)) * frac;
+      const waveY = Math.sin(this.phase - i * (isSprinting || isSliding ? 1.25 : 1.0)) * waveAmp;
       const waveX = Math.cos(this.phase * 0.7 - i * 0.9) * (22 + speedNorm * 48) * frac;
       const flipWhipX = flipped ? facing * 120 * frac : 0;
       const slashWhipX = slashImpulse !== 0 ? -facing * slashImpulse * 540 * frac : 0;
@@ -145,7 +147,7 @@ export class CapeClothChain {
     }
 
     // Distance constraint solver (5 iterations = silky smooth zero-kink cloth)
-    const targetLen = dashingOrGrappling ? this.segLen * 1.16 : isSprinting ? this.segLen * 1.08 : this.segLen;
+    const targetLen = dashingOrGrappling || isSliding ? this.segLen * 1.15 : isSprinting ? this.segLen * 1.08 : this.segLen;
     for (let iter = 0; iter < 5; iter++) {
       this.nodes[0].x = anchorX;
       this.nodes[0].y = anchorY;

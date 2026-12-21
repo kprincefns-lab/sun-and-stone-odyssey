@@ -282,6 +282,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
         [9, 12, 16, "="],
         [7, 16, 23, "#"],
         [11, 20, 24, "="],
+        [12, 20, 23, "#"], // 1-tile carved stone slide tunnel (40px clearance) along the causeway floor
         [6, 3, 7, "="],
       ],
       walls: [
@@ -491,6 +492,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
         [9, 4, 8, "="],
         [9, 17, 25, "#"],
         [11, 11, 16, "="],
+        [12, 19, 22, "#"], // 1-tile mossy stone slide crawlway
       ],
       walls: [
         [19, 6, 8, "B"], // Mossy breakable wall guarding Dresden Codex
@@ -582,6 +584,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       platforms: [
         [11, 7, 12, "="],
         [8, 14, 20, "#"],
+        [12, 15, 18, "#"], // 1-tile dry-stone granite slide passage
         [11, 21, 25, "="],
       ],
       walls: [[14, 9, 13, "#"]],
@@ -1089,7 +1092,38 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       },
     ],
   },
+
+  // =========================================================================
+  // 1v1 DUEL ARENA — Symmetrical competitive arena with flanking slide tunnel
+  // =========================================================================
+  duel_arena: {
+    id: "duel_arena",
+    name: "Solar Crucible — 1v1 Duel Arena",
+    biome: "tenochtitlan",
+    gx: -1,
+    gy: -1,
+    cols: 28,
+    grid: buildGrid({
+      cols: 28,
+      platforms: [
+        [10, 3, 7, "="], // Symmetrical P1 spawn platform
+        [10, 20, 24, "="], // Symmetrical P2 spawn platform
+        [7, 10, 17, "="], // High central bridge
+        [12, 11, 16, "#"], // Central 1-tile flanking stone slide tunnel (40px clearance)
+      ],
+    }),
+    exits: [],
+    grappleRings: [
+      { x: tx(9), y: ty(4) },
+      { x: tx(18), y: ty(4) },
+    ],
+    chests: [],
+    artifacts: [],
+    loreTablet: { loreId: "lore_01", x: -9999, y: -9999 },
+    enemies: [],
+  },
 };
 
-export const ROOM_LIST = Object.values(WORLD_ROOMS);
+export const ROOM_LIST = Object.values(WORLD_ROOMS).filter((r) => r.id !== "duel_arena");
 export const START_ROOM_ID = "tenoch_plaza";
+export const DUEL_ARENA_ROOM_ID = "duel_arena";
