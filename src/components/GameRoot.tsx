@@ -60,13 +60,29 @@ declare global {
   interface Window {
     __SUN_STONE__?: {
       engine: MetroidvaniaEngine;
+      renderer: MetroidvaniaRenderer;
       coop: CoopManager;
       getState: () => {
         roomId: string;
         coopRole: string;
         coopConnected: boolean;
-        p1: { x: number; y: number; hp: number; primary: string; secondary: string };
-        p2: { active: boolean; x: number; y: number; hp: number };
+        p1: {
+          x: number;
+          y: number;
+          hp: number;
+          primary: string;
+          secondary: string;
+          animState: string;
+          comboStep: number;
+        };
+        p2: {
+          active: boolean;
+          x: number;
+          y: number;
+          hp: number;
+          animState: string;
+          comboStep: number;
+        };
         enemiesAlive: number;
         openedChests: string[];
         collectedArtifacts: string[];
@@ -243,6 +259,7 @@ export function GameRoot() {
     // Expose clean inspection handle for automated Playwright QA
     window.__SUN_STONE__ = {
       engine,
+      renderer,
       coop,
       getState: () => ({
         roomId: engine.roomId,
@@ -254,12 +271,16 @@ export function GameRoot() {
           hp: engine.players[0].hp,
           primary: engine.players[0].primary.id,
           secondary: engine.players[0].secondary.id,
+          animState: engine.players[0].animState,
+          comboStep: engine.players[0].comboStep,
         },
         p2: {
           active: engine.players[1].active,
           x: Math.round(engine.players[1].x),
           y: Math.round(engine.players[1].y),
           hp: engine.players[1].hp,
+          animState: engine.players[1].animState,
+          comboStep: engine.players[1].comboStep,
         },
         enemiesAlive: engine.enemies.filter((e) => !e.dead).length,
         openedChests: [...engine.progress.openedChests],

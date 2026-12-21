@@ -1,5 +1,6 @@
 import type { BiomeId, EnemyKind, RelicId } from "@/data/worldMap";
 import type { ElementAffix, WeaponRarity } from "@/data/weapons";
+import type { AnimState, BonePose } from "./playerAnimations";
 
 export type PingKind = "secret" | "loot" | "heal" | "boss";
 
@@ -52,6 +53,8 @@ export interface Afterimage {
   facing: 1 | -1;
   alpha: number;
   color: string;
+  pose?: BonePose;
+  weaponId?: string;
 }
 
 export interface PlayerState {
@@ -80,7 +83,18 @@ export interface PlayerState {
   atkCooldown: number;
   secCooldown: number;
   atkAnimTimer: number;
+  atkAnimDuration: number;
   atkDir: "front" | "down" | "up";
+  comboStep: 0 | 1 | 2 | 3;
+  comboWindowTimer: number;
+  animState: AnimState;
+  animProgress: number;
+  landTimer: number;
+  mantleTimer: number;
+  rangedAnimTimer: number;
+  healAnimTimer: number;
+  aimAngle: number;
+  activeWeaponDisplay: string;
   hp: number;
   maxHp: number;
   gourdCharges: number;
@@ -93,6 +107,7 @@ export interface PlayerState {
   squashX: number;
   squashY: number;
   runCycle: number;
+  prevFootSin: number;
   stillTimer: number;
   afterimages: Afterimage[];
   interactHint: string | null;

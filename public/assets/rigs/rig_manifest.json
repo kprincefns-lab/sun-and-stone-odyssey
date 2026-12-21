@@ -1,0 +1,438 @@
+{
+  "version": 1,
+  "rigs": {
+    "p1": {
+      "id": "p1",
+      "drawOrder": [
+        "cape_ribbon",
+        "upper_arm_back",
+        "forearm_back",
+        "offhand_shield",
+        "thigh_back",
+        "shin_back",
+        "torso",
+        "cape_collar",
+        "head",
+        "thigh_front",
+        "shin_front",
+        "upper_arm_front",
+        "forearm_front",
+        "weapon"
+      ],
+      "geometry": {
+        "pelvisHeight": 31.0,
+        "neckOffset": [
+          1.0,
+          -21.5
+        ],
+        "capeAnchor": [
+          -4.5,
+          -18.5
+        ],
+        "shoulderFront": [
+          -2.5,
+          -17.0
+        ],
+        "shoulderBack": [
+          4.5,
+          -17.0
+        ],
+        "hipFront": [
+          -1.5,
+          -1.0
+        ],
+        "hipBack": [
+          2.5,
+          -1.0
+        ],
+        "upperArmLen": 11.5,
+        "forearmLen": 12.0,
+        "thighLen": 13.5,
+        "shinLen": 17.0
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/p1/head.png",
+          "naturalW": 172,
+          "naturalH": 153,
+          "drawH": 25.0,
+          "drawW": 28.1,
+          "pivotX": 0.66,
+          "pivotY": 0.86
+        },
+        "torso": {
+          "src": "/assets/rigs/p1/torso.png",
+          "naturalW": 117,
+          "naturalH": 172,
+          "drawH": 26.0,
+          "drawW": 17.69,
+          "pivotX": 0.5,
+          "pivotY": 0.88
+        },
+        "cape_collar": {
+          "src": "/assets/rigs/p1/cape_collar.png",
+          "naturalW": 172,
+          "naturalH": 116,
+          "drawH": 15.5,
+          "drawW": 22.98,
+          "pivotX": 0.56,
+          "pivotY": 0.28
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/p1/upper_arm_front.png",
+          "naturalW": 85,
+          "naturalH": 172,
+          "drawH": 17.5,
+          "drawW": 8.65,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/p1/forearm_front.png",
+          "naturalW": 74,
+          "naturalH": 172,
+          "drawH": 16.5,
+          "drawW": 7.1,
+          "pivotX": 0.44,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/p1/thigh_front.png",
+          "naturalW": 77,
+          "naturalH": 172,
+          "drawH": 19.0,
+          "drawW": 8.51,
+          "pivotX": 0.46,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/p1/shin_front.png",
+          "naturalW": 85,
+          "naturalH": 172,
+          "drawH": 20.5,
+          "drawW": 10.13,
+          "pivotX": 0.44,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/p1/upper_arm_back.png",
+          "naturalW": 80,
+          "naturalH": 172,
+          "drawH": 17.5,
+          "drawW": 8.14,
+          "pivotX": 0.5,
+          "pivotY": 0.2
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/p1/forearm_back.png",
+          "naturalW": 71,
+          "naturalH": 172,
+          "drawH": 16.5,
+          "drawW": 6.81,
+          "pivotX": 0.44,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/p1/thigh_back.png",
+          "naturalW": 77,
+          "naturalH": 172,
+          "drawH": 19.0,
+          "drawW": 8.51,
+          "pivotX": 0.46,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/p1/shin_back.png",
+          "naturalW": 85,
+          "naturalH": 172,
+          "drawH": 20.5,
+          "drawW": 10.13,
+          "pivotX": 0.44,
+          "pivotY": 0.13
+        }
+      }
+    },
+    "p2": {
+      "id": "p2",
+      "drawOrder": [
+        "cape_ribbon",
+        "upper_arm_back",
+        "forearm_back",
+        "offhand_shield",
+        "thigh_back",
+        "shin_back",
+        "torso",
+        "cape_collar",
+        "head",
+        "thigh_front",
+        "shin_front",
+        "upper_arm_front",
+        "forearm_front",
+        "weapon"
+      ],
+      "geometry": {
+        "pelvisHeight": 31.0,
+        "neckOffset": [
+          1.0,
+          -21.5
+        ],
+        "capeAnchor": [
+          -4.5,
+          -18.5
+        ],
+        "shoulderFront": [
+          -2.5,
+          -17.0
+        ],
+        "shoulderBack": [
+          4.5,
+          -17.0
+        ],
+        "hipFront": [
+          -1.5,
+          -1.0
+        ],
+        "hipBack": [
+          2.5,
+          -1.0
+        ],
+        "upperArmLen": 11.5,
+        "forearmLen": 12.0,
+        "thighLen": 13.5,
+        "shinLen": 17.0
+      },
+      "parts": {
+        "head": {
+          "src": "/assets/rigs/p2/head.png",
+          "naturalW": 119,
+          "naturalH": 172,
+          "drawH": 24.0,
+          "drawW": 16.6,
+          "pivotX": 0.54,
+          "pivotY": 0.86
+        },
+        "torso": {
+          "src": "/assets/rigs/p2/torso.png",
+          "naturalW": 118,
+          "naturalH": 172,
+          "drawH": 26.0,
+          "drawW": 17.84,
+          "pivotX": 0.5,
+          "pivotY": 0.88
+        },
+        "cape_collar": {
+          "src": "/assets/rigs/p2/cape_collar.png",
+          "naturalW": 172,
+          "naturalH": 165,
+          "drawH": 16.5,
+          "drawW": 17.2,
+          "pivotX": 0.56,
+          "pivotY": 0.24
+        },
+        "upper_arm_front": {
+          "src": "/assets/rigs/p2/upper_arm_front.png",
+          "naturalW": 88,
+          "naturalH": 172,
+          "drawH": 17.5,
+          "drawW": 8.95,
+          "pivotX": 0.5,
+          "pivotY": 0.24
+        },
+        "forearm_front": {
+          "src": "/assets/rigs/p2/forearm_front.png",
+          "naturalW": 80,
+          "naturalH": 172,
+          "drawH": 16.5,
+          "drawW": 7.67,
+          "pivotX": 0.44,
+          "pivotY": 0.14
+        },
+        "thigh_front": {
+          "src": "/assets/rigs/p2/thigh_front.png",
+          "naturalW": 82,
+          "naturalH": 172,
+          "drawH": 19.0,
+          "drawW": 9.06,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_front": {
+          "src": "/assets/rigs/p2/shin_front.png",
+          "naturalW": 83,
+          "naturalH": 172,
+          "drawH": 20.5,
+          "drawW": 9.89,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        },
+        "upper_arm_back": {
+          "src": "/assets/rigs/p2/upper_arm_back.png",
+          "naturalW": 76,
+          "naturalH": 172,
+          "drawH": 17.5,
+          "drawW": 7.73,
+          "pivotX": 0.5,
+          "pivotY": 0.22
+        },
+        "offhand_shield": {
+          "src": "/assets/rigs/p2/offhand_shield.png",
+          "naturalW": 109,
+          "naturalH": 172,
+          "drawH": 23.0,
+          "drawW": 14.58,
+          "pivotX": 0.45,
+          "pivotY": 0.5
+        },
+        "forearm_back": {
+          "src": "/assets/rigs/p2/forearm_back.png",
+          "naturalW": 80,
+          "naturalH": 172,
+          "drawH": 16.5,
+          "drawW": 7.67,
+          "pivotX": 0.44,
+          "pivotY": 0.14
+        },
+        "thigh_back": {
+          "src": "/assets/rigs/p2/thigh_back.png",
+          "naturalW": 82,
+          "naturalH": 172,
+          "drawH": 19.0,
+          "drawW": 9.06,
+          "pivotX": 0.48,
+          "pivotY": 0.16
+        },
+        "shin_back": {
+          "src": "/assets/rigs/p2/shin_back.png",
+          "naturalW": 83,
+          "naturalH": 172,
+          "drawH": 20.5,
+          "drawW": 9.89,
+          "pivotX": 0.42,
+          "pivotY": 0.13
+        }
+      }
+    }
+  },
+  "weapons": {
+    "macuahuitl": {
+      "src": "/assets/weapons/macuahuitl.png",
+      "naturalW": 180,
+      "naturalH": 89,
+      "drawW": 44,
+      "drawH": 21.76,
+      "gripX": 0.16,
+      "gripY": 0.42,
+      "style": "cleave"
+    },
+    "jade_daggers": {
+      "src": "/assets/weapons/jade_daggers.png",
+      "naturalW": 180,
+      "naturalH": 47,
+      "drawW": 30,
+      "drawH": 7.83,
+      "gripX": 0.22,
+      "gripY": 0.5,
+      "style": "flurry"
+    },
+    "zulu_iklwa": {
+      "src": "/assets/weapons/zulu_iklwa.png",
+      "naturalW": 180,
+      "naturalH": 44,
+      "drawW": 46,
+      "drawH": 11.24,
+      "gripX": 0.24,
+      "gripY": 0.5,
+      "style": "thrust"
+    },
+    "shango_oshe": {
+      "src": "/assets/weapons/shango_oshe.png",
+      "naturalW": 180,
+      "naturalH": 109,
+      "drawW": 48,
+      "drawH": 29.07,
+      "gripX": 0.2,
+      "gripY": 0.5,
+      "style": "heavy"
+    },
+    "benin_halberd": {
+      "src": "/assets/weapons/benin_halberd.png",
+      "naturalW": 180,
+      "naturalH": 86,
+      "drawW": 54,
+      "drawH": 25.8,
+      "gripX": 0.24,
+      "gripY": 0.54,
+      "style": "cleave"
+    },
+    "kush_shotel": {
+      "src": "/assets/weapons/kush_shotel.png",
+      "naturalW": 180,
+      "naturalH": 64,
+      "drawW": 42,
+      "drawH": 14.93,
+      "gripX": 0.18,
+      "gripY": 0.56,
+      "style": "cleave"
+    },
+    "lalibela_glaive": {
+      "src": "/assets/weapons/lalibela_glaive.png",
+      "naturalW": 180,
+      "naturalH": 95,
+      "drawW": 52,
+      "drawH": 27.44,
+      "gripX": 0.22,
+      "gripY": 0.5,
+      "style": "cleave"
+    },
+    "mayan_atlatl": {
+      "src": "/assets/weapons/mayan_atlatl.png",
+      "naturalW": 180,
+      "naturalH": 54,
+      "drawW": 36,
+      "drawH": 10.8,
+      "gripX": 0.25,
+      "gripY": 0.62,
+      "style": "ranged"
+    },
+    "mambele_kpinga": {
+      "src": "/assets/weapons/mambele_kpinga.png",
+      "naturalW": 180,
+      "naturalH": 138,
+      "drawW": 36,
+      "drawH": 27.6,
+      "gripX": 0.2,
+      "gripY": 0.56,
+      "style": "ranged"
+    },
+    "nubian_bow": {
+      "src": "/assets/weapons/nubian_bow.png",
+      "naturalW": 47,
+      "naturalH": 180,
+      "drawW": 9.4,
+      "drawH": 36,
+      "gripX": 0.66,
+      "gripY": 0.5,
+      "style": "bow"
+    },
+    "obsidian_sling": {
+      "src": "/assets/weapons/obsidian_sling.png",
+      "naturalW": 180,
+      "naturalH": 93,
+      "drawW": 32,
+      "drawH": 16.53,
+      "gripX": 0.22,
+      "gripY": 0.35,
+      "style": "ranged"
+    },
+    "zimbabwe_chakram": {
+      "src": "/assets/weapons/zimbabwe_chakram.png",
+      "naturalW": 179,
+      "naturalH": 180,
+      "drawW": 28,
+      "drawH": 28.16,
+      "gripX": 0.5,
+      "gripY": 0.5,
+      "style": "ranged"
+    }
+  }
+}

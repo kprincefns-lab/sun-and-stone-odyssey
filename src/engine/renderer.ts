@@ -1,6 +1,15 @@
 import { BIOMES, ROOM_ROWS, TILE_SIZE, type EnemyKind } from "@/data/worldMap";
 import { ARTIFACTS } from "@/data/artifactsLore";
 import { AFFIX_META, RARITY_COLORS, WEAPONS } from "@/data/weapons";
+import { CapeClothChain, P1_CAPE_STYLE, P2_CAPE_STYLE } from "./clothPhysics";
+import { sampleAnimationPose, type AnimState } from "./playerAnimations";
+import {
+  HeroRigInstance,
+  drawCutoutSkeleton,
+  getAllRigImageUrls,
+  getWeaponAnimStyle,
+  solveSkeletonFK,
+} from "./skeletonRig";
 import type { MetroidvaniaEngine } from "./simulation";
 import type { EnemyState, PlayerState } from "./types";
 
@@ -29,6 +38,10 @@ export class MetroidvaniaRenderer {
   private images = new Map<string, HTMLImageElement>();
   private motes: AmbientMote[] = [];
   private time = 0;
+  private rigs: [HeroRigInstance, HeroRigInstance] = [
+    new HeroRigInstance("p1"),
+    new HeroRigInstance("p2"),
+  ];
 
   constructor() {
     for (let i = 0; i < 42; i++) {
@@ -65,6 +78,7 @@ export class MetroidvaniaRenderer {
       "/assets/prop_shrine.png",
       "/assets/prop_tablet.png",
       "/assets/prop_grapple.png",
+      ...getAllRigImageUrls(),
       ...Object.values(BIOMES).map((b) => b.bgImage),
       ...Object.values(BIOMES).map((b) => b.tileImage),
       ...new Set(Object.values(ENEMY_SPRITE_MAP)),
@@ -181,7 +195,7 @@ export class MetroidvaniaRenderer {
 
     // 7. Draw Players
     for (const p of engine.players) {
-      if (p.active) this.drawPlayer(ctx, p, engine.players[1].active);
+      if (p.active) this.drawPlayer(ctx, p, engine.players[1].active, dt);
     }
 
     // 8. Draw Slash Arcs, Projectiles & Particles
@@ -513,11 +527,29 @@ export class MetroidvaniaRenderer {
     }
   }
 
-  private drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerState, isCoop: boolean) {
-    const spriteUrl = p.id === 1 ? "/assets/hero_p1_aztec.png" : "/assets/hero_p2_african.png";
-    const img = this.getImg(spriteUrl);
+  private drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerState, isCoop: boolean, dt: number) {
+    const rigId = p.id === 1 ? "p1" : "p2";
+    const rig = this.rigs[p.id - 1];
+    const weaponId = p.activeWeaponDisplay || p.primary.id;
+    const isDashingOrGrappling = p.dashTimer > 0 || p.grappleActive;
 
-    // Grapple tether line
+    // Update smooth pose blending + 6-node Verlet cape physics
+    const solved = rig.update({
+      animState: p.animState ?? "IDLE",
+      animProgress: p.animProgress ?? 0,
+      weaponId,
+      worldX: p.x,
+      worldY: p.y,
+      vx: p.vx,
+      vy: p.vy,
+      facing: p.facing,
+      onGround: p.onGround,
+      dashingOrGrappling: isDashingOrGrappling,
+      aimAngle: p.aimAngle ?? 0,
+      dt: Math.max(dt, 1 / 120),
+    });
+
+    // Grapple tether line anchored cleanly to outstretched front hand bone!
     if (p.grappleActive) {
       ctx.save();
       ctx.strokeStyle = "#fde047";
@@ -525,20 +557,25 @@ export class MetroidvaniaRenderer {
       ctx.shadowColor = "#f59e0b";
       ctx.shadowBlur = 10;
       ctx.beginPath();
-      ctx.moveTo(p.x, p.y - 30);
+      ctx.moveTo(solved.handFX, solved.handFY);
       ctx.lineTo(p.grappleTargetX, p.grappleTargetY);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Dash afterimages
+    // Articulated skeletal Dash / Grapple afterimages
     for (const af of p.afterimages) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, af.alpha * 0.55);
-      ctx.translate(af.x, af.y);
-      ctx.scale(af.facing, 1);
-      if (img) ctx.drawImage(img, -40, -76, 80, 76);
-      ctx.restore();
+      const ghostPose = sampleAnimationPose(
+        p.grappleActive ? "GRAPPLE_ZIP" : "DASH",
+        this.time,
+        0,
+        getWeaponAnimStyle(af.weaponId ?? weaponId)
+      );
+      const ghostSolved = solveSkeletonFK(rigId, af.x, af.y, af.facing, ghostPose);
+      drawCutoutSkeleton(ctx, rigId, ghostSolved, af.facing, af.weaponId ?? weaponId, (s) => this.getImg(s), {
+        alpha: Math.max(0, af.alpha * 0.45),
+        dashing: true,
+      });
     }
 
     // Ground contact shadow
@@ -557,53 +594,45 @@ export class MetroidvaniaRenderer {
       ctx.shadowColor = "#fbbf24";
       ctx.shadowBlur = 14;
       ctx.beginPath();
-      ctx.arc(p.x + p.facing * 12, p.y - 30, 32, p.facing === 1 ? -1.1 : Math.PI - 1.1, p.facing === 1 ? 1.1 : Math.PI + 1.1);
+      ctx.arc(
+        p.x + p.facing * 14,
+        p.y - 32,
+        32,
+        p.facing === 1 ? -1.1 : Math.PI - 1.1,
+        p.facing === 1 ? 1.1 : Math.PI + 1.1
+      );
       ctx.stroke();
       ctx.restore();
     }
 
-    // Sprite transform with squash-and-stretch + running lean/bob
-    ctx.save();
-    const runBob = p.onGround && Math.abs(p.vx) > 35 ? Math.abs(Math.sin(p.runCycle)) * 4.5 : 0;
-    const lean = p.onGround ? (p.vx / 320) * 0.09 : (p.vx / 450) * 0.06;
-
-    ctx.translate(p.x, p.y - runBob);
-    ctx.rotate(lean);
-    ctx.scale(p.facing * p.squashX, p.downed ? 0.68 : p.squashY);
-
+    // Draw full articulated cutout skeletal character + Verlet flowing cape + socketed weapon
+    let heroAlpha = 1;
     if (p.invulnTimer > 0 && Math.floor(this.time * 22) % 2 === 0 && p.dashTimer <= 0) {
-      ctx.globalAlpha = 0.55;
+      heroAlpha = 0.55;
     }
-    if (p.downed) ctx.globalAlpha = 0.65;
+    if (p.downed) heroAlpha = 0.72;
 
-    if (img) {
-      ctx.drawImage(img, -42, -78, 84, 78);
-    } else {
-      ctx.fillStyle = p.id === 1 ? "#2dd4bf" : "#fbbf24";
-      ctx.fillRect(-14, -54, 28, 54);
-    }
-
-    // Hurt white/crimson flash
-    if (p.hurtFlash > 0) {
-      ctx.globalCompositeOperation = "source-atop";
-      ctx.fillStyle = "rgba(251, 113, 133, 0.5)";
-      ctx.fillRect(-44, -80, 88, 80);
-    }
-    ctx.restore();
+    drawCutoutSkeleton(ctx, rigId, solved, p.facing, weaponId, (s) => this.getImg(s), {
+      cape: rig.cape,
+      capeStyle: rig.capeStyle,
+      dashing: isDashingOrGrappling,
+      alpha: heroAlpha,
+      hurtFlash: p.hurtFlash > 0,
+    });
 
     // Co-op P1/P2 marker tag & Revive ring
     if (isCoop) {
       ctx.save();
       const tagColor = p.id === 1 ? "#2dd4bf" : "#fbbf24";
       ctx.fillStyle = "rgba(10, 14, 24, 0.78)";
-      ctx.fillRect(p.x - 16, p.y - 88, 32, 14);
+      ctx.fillRect(p.x - 16, p.y - 86, 32, 14);
       ctx.strokeStyle = tagColor;
       ctx.lineWidth = 1;
-      ctx.strokeRect(p.x - 16, p.y - 88, 32, 14);
+      ctx.strokeRect(p.x - 16, p.y - 86, 32, 14);
       ctx.fillStyle = tagColor;
       ctx.font = "bold 9px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(p.id === 1 ? "P1" : "P2", p.x, p.y - 78);
+      ctx.fillText(p.id === 1 ? "P1" : "P2", p.x, p.y - 76);
       ctx.restore();
     }
 
@@ -629,6 +658,126 @@ export class MetroidvaniaRenderer {
     }
   }
 
+  /**
+   * Renders a high-contrast 2-row x 8-pose animation contact sheet directly with our live
+   * Canvas2D FK skeleton & Verlet cape engine (used by Playwright visual QA to produce qa/rig_animations_sheet.png).
+   */
+  public renderAnimationContactSheet(targetCanvas: HTMLCanvasElement) {
+    const poses: Array<{ state: AnimState; label: string; progress: number; vx: number; vy: number; dash?: boolean }> = [
+      { state: "IDLE", label: "IDLE", progress: 0, vx: 0, vy: 0 },
+      { state: "RUN", label: "RUN", progress: 0, vx: 315, vy: 0 },
+      { state: "JUMP_RISE", label: "JUMP_RISE", progress: 0, vx: 180, vy: -480 },
+      { state: "DASH", label: "DASH", progress: 0, vx: 760, vy: 0, dash: true },
+      { state: "COMBO_1", label: "COMBO_1", progress: 0.42, vx: 120, vy: 0 },
+      { state: "COMBO_2", label: "COMBO_2", progress: 0.44, vx: 110, vy: -80 },
+      { state: "COMBO_3", label: "COMBO_3", progress: 0.6, vx: 170, vy: 120 },
+      { state: "AERIAL_POGO", label: "AERIAL_POGO", progress: 0.42, vx: 90, vy: 220 },
+    ];
+
+    const cellW = 190;
+    const cellH = 210;
+    const W = cellW * poses.length;
+    const H = cellH * 2 + 44;
+    targetCanvas.width = W;
+    targetCanvas.height = H;
+    const ctx = targetCanvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.fillStyle = "#0e1220";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.fillStyle = "#fde047";
+    ctx.font = "900 18px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(
+      "SUN & STONE — 2D HIERARCHICAL CUTOUT SKELETAL RIG, 3-HIT COMBOS & VERLET CAPE PHYSICS SHEET",
+      18,
+      28
+    );
+
+    const heroRows: Array<{ rigId: "p1" | "p2"; weaponId: string; title: string; style: typeof P1_CAPE_STYLE }> = [
+      { rigId: "p1", weaponId: "macuahuitl", title: "P1 AZTEC (MACUAHUITL)", style: P1_CAPE_STYLE },
+      { rigId: "p2", weaponId: "zulu_iklwa", title: "P2 AFRICAN (ZULU IKLWA + SHIELD)", style: P2_CAPE_STYLE },
+    ];
+
+    heroRows.forEach((hr, rowIdx) => {
+      const yTop = 44 + rowIdx * cellH;
+      poses.forEach((ps, colIdx) => {
+        const x0 = colIdx * cellW;
+        ctx.fillStyle = (rowIdx + colIdx) % 2 === 0 ? "#13192b" : "#171e33";
+        ctx.fillRect(x0 + 2, yTop + 2, cellW - 4, cellH - 4);
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.25)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0 + 2, yTop + 2, cellW - 4, cellH - 4);
+
+        const groundY = yTop + cellH - 36;
+        ctx.strokeStyle = "rgba(251, 191, 36, 0.55)";
+        ctx.beginPath();
+        ctx.moveTo(x0 + 14, groundY);
+        ctx.lineTo(x0 + cellW - 14, groundY);
+        ctx.stroke();
+
+        // Render scaled up 1.95x for crystal-clear limb/socket inspection!
+        const scale = 1.95;
+        const rootX = x0 + cellW * 0.52;
+        const rootY = ps.state === "JUMP_RISE" || ps.state === "AERIAL_POGO" ? groundY - 24 : groundY;
+        const pose = sampleAnimationPose(
+          ps.state,
+          ps.state === "RUN" ? 0.14 : 0.4,
+          ps.progress,
+          getWeaponAnimStyle(hr.weaponId)
+        );
+        const solved = solveSkeletonFK(hr.rigId, rootX / scale, rootY / scale, 1, pose);
+
+        // Warm up Verlet cape chain for 18 frames so it trails naturally for each velocity state
+        const cape = new CapeClothChain();
+        cape.reset(solved.capeX, solved.capeY, 1);
+        for (let k = 0; k < 18; k++) {
+          cape.update(solved.capeX, solved.capeY, ps.vx, ps.vy, 1, !!ps.dash, 1 / 60);
+        }
+
+        ctx.save();
+        ctx.scale(scale, scale);
+        drawCutoutSkeleton(ctx, hr.rigId, solved, 1, hr.weaponId, (s) => this.getImg(s), {
+          cape,
+          capeStyle: hr.style,
+          dashing: !!ps.dash,
+        });
+        ctx.restore();
+
+        // Combo slash smear preview on combat cells
+        if (ps.state.startsWith("COMBO_") || ps.state === "AERIAL_POGO") {
+          ctx.save();
+          ctx.strokeStyle = ps.state === "COMBO_3" ? "#fde047" : hr.rigId === "p1" ? "#2dd4bf" : "#fb923c";
+          ctx.shadowColor = ctx.strokeStyle;
+          ctx.shadowBlur = 10;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          if (ps.state === "AERIAL_POGO") {
+            ctx.arc(rootX, rootY - 6, 44, 0.35, Math.PI - 0.35);
+          } else if (ps.state === "COMBO_2") {
+            ctx.arc(rootX + 8, rootY - 58, 52, -1.65, 0.25);
+          } else {
+            ctx.arc(rootX + 10, rootY - 52, 54, -1.0, 0.85);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "bold 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(ps.label, x0 + cellW / 2, yTop + cellH - 12);
+        if (colIdx === 0) {
+          ctx.fillStyle = hr.rigId === "p1" ? "#2dd4bf" : "#fbbf24";
+          ctx.font = "bold 10px sans-serif";
+          ctx.textAlign = "left";
+          ctx.fillText(hr.title, x0 + 10, yTop + 18);
+        }
+      });
+    });
+  }
+
   private drawEnemy(ctx: CanvasRenderingContext2D, e: EnemyState) {
     const img = this.getImg(ENEMY_SPRITE_MAP[e.kind]);
     const spriteSize = e.isBoss ? 124 : 84;
@@ -642,10 +791,28 @@ export class MetroidvaniaRenderer {
       ctx.fill();
     }
 
+    // Dynamic articulated stride/telegraph windup/lunge squash & lean for kinetic enemy readability
+    const strideBob = !e.floating && Math.abs(e.vx) > 20 ? Math.abs(Math.sin(e.animTime * 9)) * 4 : Math.sin(e.animTime * 3) * 1.5;
+    let lean = Math.max(-0.18, Math.min(0.18, (e.vx / 280) * 0.14));
+    let sx = 1;
+    let sy = 1;
+    if (e.state === "telegraph") {
+      lean = -e.facing * 0.22; // wind-up pull back
+      sx = 1.08;
+      sy = 0.92;
+    } else if (e.state === "attack") {
+      lean = e.facing * 0.28; // lunge forward
+      sx = 1.15;
+      sy = 0.88;
+    } else if (e.state === "stunned") {
+      lean = Math.sin(e.animTime * 22) * 0.1;
+    }
+
     ctx.save();
-    ctx.translate(e.x, e.y + hover);
+    ctx.translate(e.x, e.y + hover - strideBob);
+    ctx.rotate(lean);
     // Enemy sprites face left by default, flip when facing right
-    ctx.scale(e.facing === -1 ? 1 : -1, 1);
+    ctx.scale((e.facing === -1 ? 1 : -1) * sx, sy);
 
     if (e.state === "telegraph") {
       ctx.shadowColor = e.stateTimer < 0.14 ? "#ef4444" : "#facc15";
