@@ -318,11 +318,23 @@ export function GameRoot() {
       coop.joinRoom(joinParam.trim());
     }
 
-    // Keyboard Listeners
+    // Keyboard Listeners (includes Shift & double-tap Left/Right Full Sprint detection)
+    let lastDirTapCode = "";
+    let lastDirTapTime = 0;
+    let doubleTapSprinting = false;
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
       const code = e.code;
       if (!keysRef.current[code]) {
+        if (code === "KeyA" || code === "ArrowLeft" || code === "KeyD" || code === "ArrowRight") {
+          const nowMs = performance.now();
+          if (code === lastDirTapCode && nowMs - lastDirTapTime < 260) {
+            doubleTapSprinting = true;
+          }
+          lastDirTapCode = code;
+          lastDirTapTime = nowMs;
+        }
         if (code === "Space" || code === "KeyW" || code === "ArrowUp" || code === "KeyZ") {
           keyPulseRef.current.jumpPressed = true;
         }
@@ -357,6 +369,14 @@ export function GameRoot() {
 
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current[e.code] = false;
+      if (
+        !keysRef.current.KeyA &&
+        !keysRef.current.ArrowLeft &&
+        !keysRef.current.KeyD &&
+        !keysRef.current.ArrowRight
+      ) {
+        doubleTapSprinting = false;
+      }
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -392,10 +412,14 @@ export function GameRoot() {
         gpInteract = !!pad.buttons[3]?.pressed;
       }
 
+      const sprintHeld =
+        !!(k.ShiftLeft || k.ShiftRight) || doubleTapSprinting || Math.abs(moveX) >= 0.72;
+
       const inp: PlayerInput = {
         seq: seqRef.current++,
         moveX,
         moveY,
+        sprintHeld,
         jumpHeld: t.jumpHeld || !!(k.Space || k.KeyW || k.ArrowUp || k.KeyZ) || gpJump,
         jumpPressed: t.jumpPressed || !!kp.jumpPressed,
         dashPressed: t.dashPressed || !!kp.dashPressed || gpDash,

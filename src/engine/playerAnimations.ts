@@ -1,8 +1,16 @@
 export type AnimState =
   | "IDLE"
+  | "WALK"
+  | "SPRINT"
   | "RUN"
+  | "TURN_SKID"
+  | "JUMP_LAUNCH"
   | "JUMP_RISE"
+  | "JUMP_APEX"
+  | "DOUBLE_JUMP_FLIP"
+  | "FALL_FAST"
   | "FALL"
+  | "LAND_SQUASH"
   | "LAND"
   | "WALL_SLIDE"
   | "LEDGE_MANTLE"
@@ -33,6 +41,7 @@ export interface BonePose {
   pelvisY: number; // vertical offset from neutral pelvisHeight (+ = crouch down, - = stretch up)
   scaleX: number;
   scaleY: number;
+  bodySpin?: number; // full-body somersault rotation around pelvis (rad, CW when facing right)
   torso: number;
   head: number;
   uArmF: number;
@@ -44,7 +53,7 @@ export interface BonePose {
   thighB: number;
   shinB: number;
   weapon: number; // rotation relative to forearm_front
-  weaponExtend: number; // extra forward thrust px (used for Zulu Iklwa spear thrusts)
+  weaponExtend: number; // extra forward thrust px (kept 0 so grip stays locked in fist)
 }
 
 export function createNeutralPose(): BonePose {
@@ -53,6 +62,7 @@ export function createNeutralPose(): BonePose {
     pelvisY: 0,
     scaleX: 1,
     scaleY: 1,
+    bodySpin: 0,
     torso: 0.05,
     head: -0.02,
     uArmF: -0.22,
@@ -75,11 +85,14 @@ export function cubicEaseInOut(t: number): number {
 
 export function lerpPose(a: BonePose, b: BonePose, t: number): BonePose {
   const e = cubicEaseInOut(t);
+  const sA = a.bodySpin ?? 0;
+  const sB = b.bodySpin ?? 0;
   return {
     pelvisX: a.pelvisX + (b.pelvisX - a.pelvisX) * e,
     pelvisY: a.pelvisY + (b.pelvisY - a.pelvisY) * e,
     scaleX: a.scaleX + (b.scaleX - a.scaleX) * e,
     scaleY: a.scaleY + (b.scaleY - a.scaleY) * e,
+    bodySpin: sA + (sB - sA) * e,
     torso: a.torso + (b.torso - a.torso) * e,
     head: a.head + (b.head - a.head) * e,
     uArmF: a.uArmF + (b.uArmF - a.uArmF) * e,
@@ -142,92 +155,221 @@ export function sampleAnimationPose(
       };
     }
 
-    case "RUN": {
-      // High-energy Silksong/Dead Cells athletic sprint (18 deg forward torso pitch)
-      const c = time * 12.5;
+    case "WALK": {
+      // Gear 1: Upright controlled explorer jog (~8 deg torso lean, relaxed stride)
+      const c = time * 8.6;
       const s = Math.sin(c);
       const sOpp = Math.sin(c + Math.PI);
-      const bounce = -Math.abs(Math.cos(c)) * 3.8 + 2.4;
-
-      const kneeF = Math.max(0.08, 0.55 + Math.cos(c) * 0.58);
-      const kneeB = Math.max(0.08, 0.55 + Math.cos(c + Math.PI) * 0.58);
+      const bounce = -Math.abs(Math.cos(c)) * 2.2 + 1.5;
+      const kneeF = Math.max(0.06, 0.36 + Math.cos(c) * 0.32);
+      const kneeB = Math.max(0.06, 0.36 + Math.cos(c + Math.PI) * 0.32);
 
       return {
         ...base,
         pelvisY: bounce,
-        torso: 0.31 + Math.sin(c * 2) * 0.03, // ~18 deg athletic forward pitch
-        head: -0.22,
-        thighF: s * 0.78 - 0.08,
+        torso: 0.14 + Math.sin(c * 2) * 0.02, // ~8 deg upright explorer lean
+        head: -0.10,
+        thighF: s * 0.52 - 0.04,
         shinF: kneeF,
-        thighB: sOpp * 0.78 - 0.08,
+        thighB: sOpp * 0.52 - 0.04,
         shinB: kneeB,
-        uArmF: sOpp * 0.62 + 0.18,
-        fArmF: -0.82 - Math.max(0, -sOpp) * 0.28,
-        uArmB: s * 0.72 + 0.06,
-        fArmB: -0.92 - Math.max(0, -s) * 0.3,
-        weapon: 0.25 + sOpp * 0.15,
+        uArmF: sOpp * 0.38 - 0.08,
+        fArmF: -0.68 - Math.max(0, -sOpp) * 0.16,
+        uArmB: s * 0.44 + 0.04,
+        fArmB: -0.62 - Math.max(0, -s) * 0.18,
+        weapon: -0.10 + sOpp * 0.08,
       };
     }
 
+    case "SPRINT":
+    case "RUN": {
+      // Gear 2: Aggressive 28 deg forward-leaning Dead Cells / Silksong athletic sprint!
+      // High front knee drive, long back-leg push-off, weapon held swept back behind the hip!
+      const c = time * 15.2;
+      const s = Math.sin(c);
+      const sOpp = Math.sin(c + Math.PI);
+      const bounce = -Math.abs(Math.cos(c)) * 4.8 + 3.6;
+
+      const kneeF = Math.max(0.10, 0.72 + Math.cos(c) * 0.74);
+      const kneeB = Math.max(0.10, 0.72 + Math.cos(c + Math.PI) * 0.74);
+
+      return {
+        ...base,
+        pelvisX: 3.5,
+        pelvisY: bounce,
+        scaleX: 1.04,
+        scaleY: 0.96,
+        torso: 0.49 + Math.sin(c * 2) * 0.04, // ~28 deg aggressive athletic forward pitch!
+        head: -0.34, // head tucked forward locking eyes on horizon
+        thighF: s * 0.96 - 0.14,
+        shinF: kneeF,
+        thighB: sOpp * 0.96 - 0.14,
+        shinB: kneeB,
+        // Weapon arm swept back behind hip (Dead Cells / anime sword-sprint)
+        uArmF: 0.68 + sOpp * 0.24,
+        fArmF: -0.26 - Math.max(0, -sOpp) * 0.18,
+        // Opposite arm pumps sharply forward/back
+        uArmB: s * 0.88 - 0.12,
+        fArmB: -1.08 - Math.max(0, -s) * 0.28,
+        weapon: 0.62 + sOpp * 0.12,
+      };
+    }
+
+    case "TURN_SKID": {
+      // Crisp 120ms leaning-back heel-skid brake pose!
+      return {
+        ...base,
+        pelvisX: -3,
+        pelvisY: 5.5,
+        scaleX: 1.08,
+        scaleY: 0.92,
+        torso: -0.28, // dramatic lean back braking against momentum
+        head: 0.22,
+        thighF: -0.82, // front leg thrust ahead planting heel into stone
+        shinF: 0.18,
+        thighB: 0.42,
+        shinB: 0.86,
+        uArmF: 0.52,
+        fArmF: -0.32,
+        uArmB: -0.78,
+        fArmB: -0.65,
+        weapon: 0.48,
+      };
+    }
+
+    case "JUMP_LAUNCH":
     case "JUMP_RISE": {
-      // Explosive upward stretch: front knee tucked high, back leg extended down
+      // Explosive Launch: frame-1 launch squash (0.88x H / 1.15x W) -> immediate 1.16x vertical rocket stretch!
+      const u = Math.max(0, Math.min(1, stateProgress));
+      const isAnticipation = state === "JUMP_LAUNCH" && u < 0.22;
+      if (isAnticipation) {
+        return {
+          ...base,
+          pelvisY: 5.5,
+          scaleX: 1.15,
+          scaleY: 0.88,
+          torso: 0.26,
+          head: -0.14,
+          thighF: -0.76,
+          shinF: 0.94,
+          thighB: 0.36,
+          shinB: 0.72,
+          uArmF: 0.42,
+          fArmF: -0.75,
+          uArmB: 0.52,
+          fArmB: -0.72,
+          weapon: 0.18,
+        };
+      }
       return {
         ...base,
-        pelvisY: -3.5,
-        scaleX: 0.92,
-        scaleY: 1.08,
-        torso: 0.16,
-        head: -0.14,
-        thighF: -0.98,
-        shinF: 1.18,
-        thighB: 0.34,
-        shinB: 0.18,
-        uArmF: -1.15,
-        fArmF: -0.55,
-        uArmB: 0.58,
-        fArmB: -0.65,
-        weapon: -0.45,
-      };
-    }
-
-    case "FALL": {
-      const flutter = Math.sin(time * 9) * 0.06;
-      return {
-        ...base,
-        pelvisY: -1.0,
-        torso: 0.08,
-        head: 0.08,
-        thighF: -0.48 + flutter,
-        shinF: 0.62,
-        thighB: 0.16 - flutter,
-        shinB: 0.44,
-        uArmF: -1.45 + flutter,
+        pelvisY: -5.2,
+        scaleX: 0.88,
+        scaleY: 1.16, // unmistakable 1.16x vertical stretch as character rockets upward!
+        torso: 0.18,
+        head: -0.22,
+        thighF: -1.16, // front knee driven sharply up toward chest
+        shinF: 1.34,
+        thighB: 0.36, // back leg extended straight down toward ground
+        shinB: 0.10,
+        uArmF: -1.68, // weapon arm thrown upward/back
         fArmF: -0.45,
-        uArmB: -1.15 - flutter,
-        fArmB: -0.5,
-        weapon: -0.65,
+        uArmB: 0.74,
+        fArmB: -0.62,
+        weapon: -0.62,
       };
     }
 
-    case "LAND": {
-      // Crisp 100ms crouch-absorb pose
-      const absorb = Math.sin(Math.min(1, stateProgress) * Math.PI);
+    case "JUMP_APEX": {
+      // Compact, weightless acrobatic mid-air tuck when |vy| < 120
+      const hover = Math.sin(time * 8) * 0.04;
       return {
         ...base,
-        pelvisY: 6.5 * absorb,
-        scaleX: 1 + 0.12 * absorb,
-        scaleY: 1 - 0.1 * absorb,
-        torso: 0.26 * absorb + 0.05,
-        head: -0.12 * absorb,
-        thighF: -0.68 * absorb - 0.2,
-        shinF: 0.85 * absorb + 0.22,
-        thighB: 0.32 * absorb + 0.18,
-        shinB: 0.65 * absorb + 0.14,
-        uArmF: 0.28 * absorb - 0.18,
-        fArmF: -0.82,
-        uArmB: 0.45 * absorb + 0.2,
-        fArmB: -0.65,
-        weapon: 0.12,
+        pelvisY: -2.0,
+        scaleX: 1.06,
+        scaleY: 0.94,
+        torso: 0.42 + hover, // coiled forward tuck
+        head: -0.24,
+        thighF: -1.32, // knees pulled high into chest
+        shinF: 1.56,
+        thighB: -0.92,
+        shinB: 1.48,
+        uArmF: -0.65,
+        fArmF: -1.15,
+        uArmB: 0.55,
+        fArmB: -1.10,
+        weapon: 0.25,
+      };
+    }
+
+    case "DOUBLE_JUMP_FLIP": {
+      // Fast, readable 360-degree tucked somersault!
+      const spin = Math.max(0, Math.min(1, stateProgress)) * Math.PI * 2;
+      return {
+        ...base,
+        pelvisY: -2.5,
+        scaleX: 1.04,
+        scaleY: 0.96,
+        bodySpin: spin,
+        torso: 0.48,
+        head: -0.26,
+        thighF: -1.38,
+        shinF: 1.65,
+        thighB: -1.08,
+        shinB: 1.62,
+        uArmF: -0.45,
+        fArmF: -1.25,
+        uArmB: 0.35,
+        fArmB: -1.20,
+        weapon: 0.35,
+      };
+    }
+
+    case "FALL_FAST":
+    case "FALL": {
+      // Dynamic Freefall: arms thrown wide/upward for balance, split legs, stretched torso!
+      const flutter = Math.sin(time * 13) * 0.08;
+      const isFast = state === "FALL_FAST";
+      return {
+        ...base,
+        pelvisY: -2.5,
+        scaleX: isFast ? 0.92 : 0.96,
+        scaleY: isFast ? 1.10 : 1.04,
+        torso: -0.06,
+        head: 0.14,
+        thighF: -0.66 + flutter,
+        shinF: 0.52,
+        thighB: 0.44 - flutter,
+        shinB: 0.38,
+        uArmF: -2.18 + flutter, // arms thrown high/wide catching rushing air!
+        fArmF: -0.35,
+        uArmB: -1.85 - flutter,
+        fArmB: -0.42,
+        weapon: -0.78,
+      };
+    }
+
+    case "LAND_SQUASH":
+    case "LAND": {
+      // Heavy Landing Absorb (110ms): deep knee-bend crouch, 1.18x W / 0.82x H squash!
+      const absorb = Math.sin(Math.min(1, stateProgress) * Math.PI);
+      const peak = Math.max(absorb, state === "LAND_SQUASH" && stateProgress < 0.45 ? 0.92 : 0);
+      return {
+        ...base,
+        pelvisY: 9.5 * peak,
+        scaleX: 1 + 0.18 * peak,
+        scaleY: 1 - 0.18 * peak,
+        torso: 0.44 * peak + 0.06,
+        head: -0.24 * peak,
+        thighF: -0.96 * peak - 0.2,
+        shinF: 1.24 * peak + 0.22,
+        thighB: 0.46 * peak + 0.16,
+        shinB: 0.98 * peak + 0.14,
+        uArmF: 0.36 * peak - 0.15,
+        fArmF: -0.78,
+        uArmB: 0.62 * peak + 0.18,
+        fArmB: -0.72,
+        weapon: 0.42 * peak, // weapon dips low toward stone floor
       };
     }
 
@@ -319,7 +461,7 @@ export function sampleAnimationPose(
     }
 
     case "COMBO_1": {
-      // Hit 1: Quick wind-up -> forward horizontal slash (or thrust for spear!)
+      // Hit 1: Anticipation (0-20%) -> Explosive Snap (20-45%) -> Follow-Through Hold & Wrist Settle (45-100%)
       if (weaponStyle === "thrust") {
         return evalKeyframes(
           [
@@ -327,39 +469,87 @@ export function sampleAnimationPose(
               t: 0,
               p: {
                 ...base,
-                pelvisX: -3,
-                pelvisY: 2.5,
-                torso: -0.18,
-                head: 0.1,
-                uArmF: 0.72,
-                fArmF: -1.45,
-                uArmB: -0.55,
-                fArmB: -0.9,
+                pelvisX: -5,
+                pelvisY: 3.5,
+                scaleX: 0.94,
+                scaleY: 1.04,
+                torso: -0.24,
+                head: 0.14,
+                uArmF: 0.85,
+                fArmF: -1.55,
+                uArmB: -0.62,
+                fArmB: -0.95,
                 thighF: -0.35,
-                shinF: 0.38,
-                thighB: 0.38,
-                shinB: 0.25,
+                shinF: 0.42,
+                thighB: 0.42,
+                shinB: 0.30,
                 weapon: 0.92,
                 weaponExtend: 0,
               },
             },
             {
-              t: 0.38,
+              t: 0.2,
               p: {
                 ...base,
-                pelvisX: 8,
+                pelvisX: -6,
+                pelvisY: 4.5,
+                scaleX: 0.92,
+                scaleY: 1.06,
+                torso: -0.28,
+                head: 0.18,
+                uArmF: 0.92,
+                fArmF: -1.62,
+                uArmB: -0.68,
+                fArmB: -1.0,
+                thighF: -0.38,
+                shinF: 0.48,
+                thighB: 0.46,
+                shinB: 0.34,
+                weapon: 0.96,
+                weaponExtend: 0,
+              },
+            },
+            {
+              t: 0.42,
+              p: {
+                ...base,
+                pelvisX: 11,
+                pelvisY: 4.2,
+                scaleX: 1.12,
+                scaleY: 0.92,
+                torso: 0.42,
+                head: -0.30,
+                uArmF: -1.76,
+                fArmF: -0.05,
+                uArmB: 0.78,
+                fArmB: -0.82,
+                thighF: -0.84,
+                shinF: 0.72,
+                thighB: 0.82,
+                shinB: 0.18,
+                weapon: 1.41, // dead-level horizontal spear lunge!
+                weaponExtend: 0,
+              },
+            },
+            {
+              t: 0.78,
+              p: {
+                ...base,
+                pelvisX: 9,
                 pelvisY: 3.5,
+                scaleX: 1.04,
+                scaleY: 0.96,
                 torso: 0.34,
-                head: -0.24,
-                uArmF: -1.68,
-                fArmF: -0.06,
-                uArmB: 0.62,
-                fArmB: -0.85,
-                thighF: -0.72,
+                head: -0.22,
+                uArmF: -1.62,
+                fArmF: -0.14,
+                uArmB: 0.68,
+                fArmB: -0.80,
+                thighF: -0.74,
                 shinF: 0.64,
                 thighB: 0.72,
                 shinB: 0.22,
-                weapon: 1.42, // sum(torso+uArmF+fArmF+weapon) ~= +0.02 rad -> dead-level horizontal spear thrust!
+                weapon: 1.38,
                 weaponExtend: 0,
               },
             },
@@ -388,38 +578,84 @@ export function sampleAnimationPose(
             t: 0,
             p: {
               ...base,
-              pelvisX: -3,
-              pelvisY: 2,
-              torso: -0.22 * heavyScale,
-              head: 0.12,
-              uArmF: -2.35,
-              fArmF: -0.65,
-              uArmB: 0.45,
-              fArmB: -0.8,
+              pelvisX: -5,
+              pelvisY: 3,
+              scaleX: 0.94,
+              scaleY: 1.06,
+              torso: -0.28 * heavyScale,
+              head: 0.16,
+              uArmF: -2.48,
+              fArmF: -0.78,
+              uArmB: 0.52,
+              fArmB: -0.85,
               thighF: -0.32,
-              shinF: 0.35,
-              thighB: 0.32,
-              shinB: 0.24,
-              weapon: -0.45,
+              shinF: 0.38,
+              thighB: 0.38,
+              shinB: 0.28,
+              weapon: -0.58,
+            },
+          },
+          {
+            t: 0.2,
+            p: {
+              ...base,
+              pelvisX: -6,
+              pelvisY: 3.8,
+              scaleX: 0.92,
+              scaleY: 1.08,
+              torso: -0.32 * heavyScale,
+              head: 0.18,
+              uArmF: -2.62,
+              fArmF: -0.82,
+              uArmB: 0.58,
+              fArmB: -0.9,
+              thighF: -0.36,
+              shinF: 0.44,
+              thighB: 0.42,
+              shinB: 0.32,
+              weapon: -0.68,
             },
           },
           {
             t: 0.42,
             p: {
               ...base,
-              pelvisX: 5,
+              pelvisX: 11,
+              pelvisY: 4.5,
+              scaleX: 1.12,
+              scaleY: 0.92,
+              torso: 0.46,
+              head: -0.34,
+              uArmF: -0.38,
+              fArmF: -0.10,
+              uArmB: 0.92,
+              fArmB: -0.72,
+              thighF: -0.72,
+              shinF: 0.68,
+              thighB: 0.72,
+              shinB: 0.20,
+              weapon: 0.62,
+            },
+          },
+          {
+            t: 0.78,
+            p: {
+              ...base,
+              pelvisX: 8,
               pelvisY: 3.5,
-              torso: 0.38,
-              head: -0.28,
-              uArmF: -0.45,
-              fArmF: -0.18,
+              scaleX: 1.04,
+              scaleY: 0.97,
+              torso: 0.36,
+              head: -0.26,
+              uArmF: -0.12,
+              fArmF: -0.24,
               uArmB: 0.78,
-              fArmB: -0.75,
-              thighF: -0.58,
-              shinF: 0.56,
-              thighB: 0.58,
+              fArmB: -0.76,
+              thighF: -0.62,
+              shinF: 0.58,
+              thighB: 0.60,
               shinB: 0.24,
-              weapon: 0.55,
+              weapon: 0.52,
             },
           },
           {
@@ -440,7 +676,7 @@ export function sampleAnimationPose(
     }
 
     case "COMBO_2": {
-      // Hit 2: Low crouch follow-through -> fast upward reverse diagonal cleave!
+      // Hit 2: Deep low coil (0-20%) -> Explosive Reverse Uppercut Snap (20-46%) -> High Follow-Through Hold!
       return evalKeyframes(
         [
           {
@@ -448,38 +684,85 @@ export function sampleAnimationPose(
             p: {
               ...base,
               pelvisX: 2,
-              pelvisY: 6.5,
-              torso: 0.42,
-              head: -0.26,
-              uArmF: 0.65,
-              fArmF: -0.28,
-              uArmB: 0.48,
-              fArmB: -0.85,
-              thighF: -0.65,
-              shinF: 0.78,
-              thighB: 0.54,
-              shinB: 0.48,
-              weapon: 0.72,
+              pelvisY: 7.5,
+              scaleX: 1.08,
+              scaleY: 0.92,
+              torso: 0.46,
+              head: -0.30,
+              uArmF: 0.76,
+              fArmF: -0.22,
+              uArmB: 0.58,
+              fArmB: -0.92,
+              thighF: -0.76,
+              shinF: 0.92,
+              thighB: 0.60,
+              shinB: 0.54,
+              weapon: 0.82,
+            },
+          },
+          {
+            t: 0.2,
+            p: {
+              ...base,
+              pelvisX: 0,
+              pelvisY: 8.5,
+              scaleX: 1.10,
+              scaleY: 0.90,
+              torso: 0.50,
+              head: -0.34,
+              uArmF: 0.86,
+              fArmF: -0.18,
+              uArmB: 0.64,
+              fArmB: -0.95,
+              thighF: -0.82,
+              shinF: 0.98,
+              thighB: 0.64,
+              shinB: 0.58,
+              weapon: 0.90,
             },
           },
           {
             t: 0.44,
             p: {
               ...base,
-              pelvisX: 5,
-              pelvisY: -2.0,
+              pelvisX: 11,
+              pelvisY: -3.8,
+              scaleX: 0.92,
+              scaleY: 1.12,
+              torso: -0.26,
+              head: 0.12,
+              uArmF: -2.56,
+              fArmF: -0.12,
+              uArmB: 0.94,
+              fArmB: -0.62,
+              thighF: -0.42,
+              shinF: 0.22,
+              thighB: 0.54,
+              shinB: 0.14,
+              weapon: -0.84,
+              weaponExtend: 0,
+            },
+          },
+          {
+            t: 0.78,
+            p: {
+              ...base,
+              pelvisX: 8,
+              pelvisY: -1.8,
+              scaleX: 0.96,
+              scaleY: 1.04,
               torso: -0.18,
               head: 0.08,
-              uArmF: -2.42,
-              fArmF: -0.16,
+              uArmF: -2.35,
+              fArmF: -0.26,
               uArmB: 0.82,
-              fArmB: -0.65,
-              thighF: -0.35,
-              shinF: 0.24,
-              thighB: 0.42,
-              shinB: 0.16,
-              weapon: -0.78,
-              weaponExtend: weaponStyle === "thrust" ? 7 : 0,
+              fArmB: -0.66,
+              thighF: -0.38,
+              shinF: 0.26,
+              thighB: 0.46,
+              shinB: 0.18,
+              weapon: -0.72,
+              weaponExtend: 0,
             },
           },
           {
@@ -500,69 +783,93 @@ export function sampleAnimationPose(
     }
 
     case "COMBO_3": {
-      // Hit 3: 90ms dramatic anticipation wind-up -> leaping overhead finisher slam!
+      // Hit 3: Dramatic leaping overhead windup (0-26%) -> Colossal Overhead Ground-Slam Finisher (26-58%) -> Heavy Ground Hold!
       return evalKeyframes(
         [
           {
             t: 0,
             p: {
               ...base,
-              pelvisX: -4,
-              pelvisY: -4.5,
-              scaleX: 0.92,
-              scaleY: 1.08,
-              torso: -0.32,
-              head: 0.14,
-              uArmF: -2.75,
-              fArmF: -0.68,
-              uArmB: -2.3,
-              fArmB: -0.72,
-              thighF: -0.78,
-              shinF: 0.96,
-              thighB: 0.35,
-              shinB: 0.28,
-              weapon: -0.72,
+              pelvisX: -5,
+              pelvisY: -5.5,
+              scaleX: 0.90,
+              scaleY: 1.12,
+              torso: -0.38,
+              head: 0.18,
+              uArmF: -2.84,
+              fArmF: -0.76,
+              uArmB: -2.42,
+              fArmB: -0.78,
+              thighF: -0.92,
+              shinF: 1.12,
+              thighB: 0.40,
+              shinB: 0.30,
+              weapon: -0.82,
             },
           },
           {
-            t: 0.32,
+            t: 0.26,
             p: {
               ...base,
-              pelvisX: 2,
-              pelvisY: -6.0,
-              torso: -0.1,
-              head: 0.02,
-              uArmF: -2.6,
-              fArmF: -0.25,
-              uArmB: -1.75,
+              pelvisX: 3,
+              pelvisY: -8.5,
+              scaleX: 0.88,
+              scaleY: 1.16,
+              torso: -0.22,
+              head: 0.06,
+              uArmF: -2.74,
+              fArmF: -0.32,
+              uArmB: -1.95,
               fArmB: -0.55,
-              thighF: -0.88,
-              shinF: 0.85,
-              thighB: 0.45,
-              shinB: 0.3,
-              weapon: -0.45,
+              thighF: -1.04,
+              shinF: 1.06,
+              thighB: 0.52,
+              shinB: 0.26,
+              weapon: -0.56,
             },
           },
           {
-            t: 0.62,
+            t: 0.56,
             p: {
               ...base,
-              pelvisX: 8,
-              pelvisY: 7.0,
-              scaleX: 1.14,
-              scaleY: 0.88,
-              torso: 0.56,
-              head: -0.36,
-              uArmF: -0.55,
-              fArmF: -0.1,
-              uArmB: 0.85,
-              fArmB: -0.7,
-              thighF: -0.74,
-              shinF: 0.84,
-              thighB: 0.72,
+              pelvisX: 16,
+              pelvisY: 8.8,
+              scaleX: 1.18,
+              scaleY: 0.84,
+              torso: 0.64,
+              head: -0.42,
+              uArmF: -0.42,
+              fArmF: -0.06,
+              uArmB: 1.02,
+              fArmB: -0.68,
+              thighF: -0.88,
+              shinF: 0.98,
+              thighB: 0.84,
               shinB: 0.38,
-              weapon: 0.86,
-              weaponExtend: weaponStyle === "thrust" ? 12 : 4,
+              weapon: 0.92,
+              weaponExtend: 0,
+            },
+          },
+          {
+            t: 0.82,
+            p: {
+              ...base,
+              pelvisX: 12,
+              pelvisY: 6.5,
+              scaleX: 1.08,
+              scaleY: 0.92,
+              torso: 0.50,
+              head: -0.32,
+              uArmF: -0.36,
+              fArmF: -0.22,
+              uArmB: 0.86,
+              fArmB: -0.72,
+              thighF: -0.72,
+              shinF: 0.78,
+              thighB: 0.68,
+              shinB: 0.32,
+              weapon: 0.78,
+              weaponExtend: 0,
             },
           },
           {

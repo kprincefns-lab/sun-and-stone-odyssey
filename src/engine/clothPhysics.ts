@@ -66,7 +66,8 @@ export class CapeClothChain {
     vy: number,
     facing: 1 | -1,
     dashingOrGrappling: boolean,
-    dt: number
+    dt: number,
+    opts?: { isSprinting?: boolean; jumpPhase?: string; slashImpulse?: number }
   ) {
     if (!this.initialized || Math.hypot(anchorX - this.prevAnchorX, anchorY - this.prevAnchorY) > 120) {
       this.reset(anchorX, anchorY, facing);
@@ -75,8 +76,14 @@ export class CapeClothChain {
 
     const stepDt = Math.min(dt, 1 / 30);
     const speedX = Math.abs(vx);
-    const speedNorm = Math.min(1, speedX / 315);
-    this.phase += stepDt * (3.4 + speedNorm * 13.5 + (dashingOrGrappling ? 10 : 0));
+    const isSprinting = !!opts?.isSprinting || speedX >= 330;
+    const jumpPhase = opts?.jumpPhase ?? "none";
+    const slashImpulse = opts?.slashImpulse ?? 0;
+    const speedNorm = Math.min(1.35, speedX / 300);
+
+    this.phase +=
+      stepDt *
+      (3.4 + speedNorm * (isSprinting ? 18.5 : 12.5) + (dashingOrGrappling ? 12 : 0));
 
     // Direction-flip forward whip impulse
     const flipped = facing !== this.prevFacing;
@@ -88,16 +95,31 @@ export class CapeClothChain {
     this.nodes[0].ox = anchorX;
     this.nodes[0].oy = anchorY;
 
-    const damping = dashingOrGrappling ? 0.84 : 0.89;
-    const gravity = dashingOrGrappling ? 120 : vy > 110 ? -240 : 540;
+    const damping = dashingOrGrappling ? 0.83 : isSprinting ? 0.86 : 0.89;
+    // Dynamic vertical gravity: horizontal stream on sprint, weightless float at jump apex, dramatic overhead billow in fast freefall!
+    let gravity = 540;
+    if (dashingOrGrappling) gravity = 90;
+    else if (jumpPhase === "fall" || vy > 180) gravity = -420;
+    else if (jumpPhase === "apex") gravity = -160;
+    else if (isSprinting) gravity = 155;
 
     // Wind + aerodynamic drag behind character
     const idleWindX = -facing * (95 + Math.sin(this.phase) * 32);
-    const runDragX = -vx * 1.45 - facing * (speedNorm * 260 + (dashingOrGrappling ? 560 : 0));
+    const sprintBoost = isSprinting ? 320 : 0;
+    const runDragX =
+      -vx * (isSprinting ? 1.75 : 1.35) -
+      facing * (speedNorm * 240 + sprintBoost + (dashingOrGrappling ? 580 : 0));
     const totalWindX = speedX > 24 || dashingOrGrappling ? runDragX : idleWindX;
 
-    // Vertical billow during freefall vs downward trail on ascent
-    const fallLiftY = vy > 100 ? -Math.min(540, vy * 0.95) : vy < -90 ? Math.min(340, -vy * 0.55) : 0;
+    // Vertical billow during freefall vs downward trail on explosive jump launch
+    const fallLiftY =
+      jumpPhase === "fall" || vy > 180
+        ? -Math.min(720, Math.max(360, vy * 1.25))
+        : jumpPhase === "apex"
+          ? -240
+          : vy < -120
+            ? Math.min(420, -vy * 0.65)
+            : 0;
 
     for (let i = 1; i < this.nodeCount; i++) {
       const n = this.nodes[i];
@@ -108,13 +130,14 @@ export class CapeClothChain {
       n.ox = n.x;
       n.oy = n.y;
 
-      // Sinusoidal ribbon wave flutter scaled by horizontal speed + subtle idle drape ripple
-      const waveAmp = (52 + speedNorm * 195 + (dashingOrGrappling ? 120 : 0)) * frac;
-      const waveY = Math.sin(this.phase - i * 1.05) * waveAmp;
-      const waveX = Math.cos(this.phase * 0.7 - i * 0.9) * (24 + speedNorm * 45) * frac;
-      const flipWhipX = flipped ? facing * 85 * frac : 0;
+      // Sinusoidal ribbon wave flutter scaled by horizontal speed + violent snap during sprint/combo
+      const waveAmp = (48 + speedNorm * (isSprinting ? 235 : 165) + (dashingOrGrappling ? 120 : 0)) * frac;
+      const waveY = Math.sin(this.phase - i * (isSprinting ? 1.25 : 1.0)) * waveAmp;
+      const waveX = Math.cos(this.phase * 0.7 - i * 0.9) * (22 + speedNorm * 48) * frac;
+      const flipWhipX = flipped ? facing * 120 * frac : 0;
+      const slashWhipX = slashImpulse !== 0 ? -facing * slashImpulse * 540 * frac : 0;
 
-      const ax = totalWindX * (0.65 + 0.55 * frac) + flipWhipX + waveX;
+      const ax = totalWindX * (0.68 + 0.58 * frac) + flipWhipX + slashWhipX + waveX;
       const ay = gravity + fallLiftY * frac + waveY;
 
       n.x += curVx + ax * stepDt * stepDt;
@@ -122,7 +145,7 @@ export class CapeClothChain {
     }
 
     // Distance constraint solver (5 iterations = silky smooth zero-kink cloth)
-    const targetLen = dashingOrGrappling ? this.segLen * 1.15 : this.segLen;
+    const targetLen = dashingOrGrappling ? this.segLen * 1.16 : isSprinting ? this.segLen * 1.08 : this.segLen;
     for (let iter = 0; iter < 5; iter++) {
       this.nodes[0].x = anchorX;
       this.nodes[0].y = anchorY;

@@ -20,16 +20,19 @@ import { ARTIFACTS, LORE_TABLETS } from "@/data/artifactsLore";
 import { soundEngine } from "./audio";
 import { getEnemyMoveset } from "./enemyRigs";
 import { loadProgress, saveProgress, type SavedProgress } from "./saveSystem";
+import { getWeaponAnimStyle } from "./skeletonRig";
 import {
   emptyInput,
   type DiscoveryToast,
   type EnemyState,
   type FloatingText,
+  type ImpactStarburst,
   type Particle,
   type PingKind,
   type PlayerInput,
   type PlayerState,
   type ProjectileState,
+  type RingBurst,
   type SlashArc,
   type WorldDrop,
   type WorldPing,
@@ -40,8 +43,10 @@ export const FIXED_DT = 1 / 60;
 
 const GRAVITY = 1680;
 const MAX_FALL = 780;
-const RUN_SPEED = 315;
+const WALK_SPEED = 245;
+const SPRINT_SPEED = Math.round(WALK_SPEED * 1.35); // 331 px/s (1.35x base walk speed)
 const JUMP_VEL = -685;
+const DOUBLE_JUMP_VEL = -605;
 const WALL_SLIDE_MAX = 135;
 const COYOTE_TIME = 0.1;
 const JUMP_BUFFER_TIME = 0.12;
@@ -64,6 +69,8 @@ export class MetroidvaniaEngine {
   public drops: WorldDrop[] = [];
   public particles: Particle[] = [];
   public slashArcs: SlashArc[] = [];
+  public impactStarbursts: ImpactStarburst[] = [];
+  public ringBursts: RingBurst[] = [];
   public floatingTexts: FloatingText[] = [];
   public pings: WorldPing[] = [];
   public toasts: DiscoveryToast[] = [];
@@ -72,6 +79,8 @@ export class MetroidvaniaEngine {
   public hitStopTimer = 0;
   public shakeTimer = 0;
   public shakeIntensity = 0;
+  public cameraPunchX = 0;
+  public cameraPunchY = 0;
   public roomTransitionFlash = 0;
   public cameraX = 0;
   public cameraY = 0;
@@ -138,6 +147,13 @@ export class MetroidvaniaEngine {
       comboWindowTimer: 0,
       animState: "IDLE",
       animProgress: 0,
+      isSprinting: false,
+      jumpPhase: "none",
+      launchTimer: 0,
+      flipTimer: 0,
+      skidTimer: 0,
+      airJumpsLeft: 1,
+      sprintRampTimer: 0,
       landTimer: 0,
       mantleTimer: 0,
       rangedAnimTimer: 0,
@@ -411,6 +427,10 @@ export class MetroidvaniaEngine {
   private stepVisualsOnly(dt: number) {
     if (this.roomTransitionFlash > 0) this.roomTransitionFlash = Math.max(0, this.roomTransitionFlash - dt);
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    this.cameraPunchX *= Math.pow(0.015, dt);
+    this.cameraPunchY *= Math.pow(0.015, dt);
+    if (Math.abs(this.cameraPunchX) < 0.08) this.cameraPunchX = 0;
+    if (Math.abs(this.cameraPunchY) < 0.08) this.cameraPunchY = 0;
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
@@ -427,6 +447,16 @@ export class MetroidvaniaEngine {
     for (let i = this.slashArcs.length - 1; i >= 0; i--) {
       this.slashArcs[i].timer -= dt;
       if (this.slashArcs[i].timer <= 0) this.slashArcs.splice(i, 1);
+    }
+
+    for (let i = this.impactStarbursts.length - 1; i >= 0; i--) {
+      this.impactStarbursts[i].timer -= dt;
+      if (this.impactStarbursts[i].timer <= 0) this.impactStarbursts.splice(i, 1);
+    }
+
+    for (let i = this.ringBursts.length - 1; i >= 0; i--) {
+      this.ringBursts[i].timer -= dt;
+      if (this.ringBursts[i].timer <= 0) this.ringBursts.splice(i, 1);
     }
 
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
@@ -471,6 +501,9 @@ export class MetroidvaniaEngine {
       p.comboWindowTimer = Math.max(0, p.comboWindowTimer - dt);
       if (p.comboWindowTimer === 0) p.comboStep = 0;
     }
+    if (p.launchTimer > 0) p.launchTimer = Math.max(0, p.launchTimer - dt);
+    if (p.flipTimer > 0) p.flipTimer = Math.max(0, p.flipTimer - dt);
+    if (p.skidTimer > 0) p.skidTimer = Math.max(0, p.skidTimer - dt);
     if (p.landTimer > 0) p.landTimer = Math.max(0, p.landTimer - dt);
     if (p.mantleTimer > 0) p.mantleTimer = Math.max(0, p.mantleTimer - dt);
     if (p.rangedAnimTimer > 0) {
@@ -683,10 +716,64 @@ export class MetroidvaniaEngine {
       }
     } else {
       const speedMult = this.hasPerk("swift_step") ? 1.16 : 1.0;
-      const targetVx = inp.moveX * RUN_SPEED * speedMult;
-      const accel = p.onGround ? 2600 : 1850;
+      const absMove = Math.abs(inp.moveX);
+      const inputDir = absMove > 0.15 ? (inp.moveX > 0 ? 1 : -1) : 0;
+
+      // Analog Walk -> Full Sprint gear detection:
+      // 0.15 < |stickX| < 0.72 => upright WALK / JOG gear
+      // |stickX| >= 0.72 (or Shift / double-tap sprintHeld) => FULL SPRINT (1.35x walk speed)
+      const wantsSprint =
+        absMove >= 0.72 || (!!inp.sprintHeld && absMove > 0.15);
+
+      // Skid-Turn (TURN_SKID, 120ms) when abruptly reversing direction out of Full Sprint!
+      if (
+        p.onGround &&
+        p.isSprinting &&
+        Math.abs(p.vx) > WALK_SPEED * 0.92 &&
+        inputDir !== 0 &&
+        inputDir !== Math.sign(p.vx)
+      ) {
+        p.skidTimer = 0.12;
+        p.isSprinting = false;
+        p.sprintRampTimer = 0;
+        // Burst of heel skid dust sparks ahead of braking boot!
+        for (let k = 0; k < 7; k++) {
+          this.particles.push({
+            x: p.x + Math.sign(p.vx) * 8,
+            y: p.y - 3,
+            vx: Math.sign(p.vx) * (90 + Math.random() * 140),
+            vy: -35 - Math.random() * 85,
+            size: 2.8 + Math.random() * 2.5,
+            color: k % 2 === 0 ? "#fde047" : "#e2e8f0",
+            life: 0.22 + Math.random() * 0.14,
+            maxLife: 0.36,
+            gravity: 340,
+            glow: k % 2 === 0,
+          });
+        }
+      }
+
+      if (wantsSprint) {
+        p.sprintRampTimer = Math.min(0.18, p.sprintRampTimer + dt);
+      } else {
+        p.sprintRampTimer = Math.max(0, p.sprintRampTimer - dt * 2.5);
+      }
+
+      const rampT = p.sprintRampTimer / 0.18;
+      const topSpeed = (WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * rampT) * speedMult;
+      const analogFrac = wantsSprint ? Math.sign(inp.moveX) : Math.max(-1, Math.min(1, inp.moveX / 0.72));
+      const targetVx = absMove > 0.15 ? analogFrac * topSpeed : 0;
+
+      const accel = p.skidTimer > 0 ? 3200 : p.onGround ? 2700 : 1880;
       if (p.vx < targetVx) p.vx = Math.min(targetVx, p.vx + accel * dt);
       else if (p.vx > targetVx) p.vx = Math.max(targetVx, p.vx - accel * dt);
+
+      p.isSprinting = wantsSprint && Math.abs(p.vx) >= WALK_SPEED * 1.06 && p.skidTimer <= 0;
+
+      // Cancel land squash immediately if player sprints or slashes so controls feel razor-snappy!
+      if (p.landTimer > 0 && (p.isSprinting || inp.atk1Pressed || inp.dashPressed)) {
+        p.landTimer = 0;
+      }
 
       // Gravity + Wall Slide
       p.vy = Math.min(MAX_FALL, p.vy + GRAVITY * dt);
@@ -712,17 +799,31 @@ export class MetroidvaniaEngine {
         p.vy *= 0.55;
       }
 
-      // Execute buffered jump (Ground / Coyote / Wall Jump)
+      // Execute buffered jump (Ground / Coyote / Wall Jump / Double-Jump 360 Somersault!)
       if (p.jumpBufferTimer > 0) {
         if (p.onGround || p.coyoteTimer > 0) {
           p.vy = JUMP_VEL;
           p.onGround = false;
           p.coyoteTimer = 0;
           p.jumpBufferTimer = 0;
-          p.squashX = 0.78;
-          p.squashY = 1.26;
+          p.launchTimer = 0.11;
+          p.landTimer = 0;
+          p.skidTimer = 0;
+          p.squashX = 0.88;
+          p.squashY = 1.16;
           soundEngine.playSfx("jump", 0.45);
           this.spawnDust(p.x, p.y, 7);
+          this.ringBursts.push({
+            x: p.x,
+            y: p.y - 2,
+            color: "rgba(226, 232, 240, 0.85)",
+            radius: 10,
+            maxRadius: 34,
+            flatY: 0.32,
+            timer: 0.22,
+            maxTimer: 0.22,
+            kind: "launch",
+          });
         } else if (p.onWall !== 0) {
           const wBoost = this.hasPerk("swift_step") ? 1.08 : 1.0;
           p.vx = -p.onWall * 380;
@@ -730,10 +831,34 @@ export class MetroidvaniaEngine {
           p.facing = (-p.onWall) as 1 | -1;
           p.onWall = 0;
           p.jumpBufferTimer = 0;
-          p.squashX = 0.78;
-          p.squashY = 1.24;
+          p.launchTimer = 0.11;
+          p.airJumpsLeft = 1;
+          p.squashX = 0.86;
+          p.squashY = 1.16;
           soundEngine.playSfx("jump", 0.5);
           this.spawnDust(p.x, p.y - 22, 8);
+        } else if (p.airJumpsLeft > 0) {
+          // Double-Jump 360-degree tucked somersault with glowing turquoise/gold wind ring!
+          p.airJumpsLeft--;
+          p.vy = DOUBLE_JUMP_VEL;
+          p.jumpBufferTimer = 0;
+          p.flipTimer = 0.32;
+          p.launchTimer = 0;
+          p.squashX = 1.04;
+          p.squashY = 0.96;
+          soundEngine.playSfx("dash", 0.48);
+          this.spawnBurst(p.x, p.y - 8, p.id === 1 ? "#2dd4bf" : "#fbbf24", 12);
+          this.ringBursts.push({
+            x: p.x,
+            y: p.y - 6,
+            color: p.id === 1 ? "#2dd4bf" : "#fde047",
+            radius: 12,
+            maxRadius: 42,
+            flatY: 0.34,
+            timer: 0.28,
+            maxTimer: 0.28,
+            kind: "double_jump",
+          });
         }
       }
     }
@@ -744,11 +869,29 @@ export class MetroidvaniaEngine {
 
     if (p.onGround) {
       p.coyoteTimer = COYOTE_TIME;
+      p.airJumpsLeft = 1;
+      p.flipTimer = 0;
       if (!wasOnGround) {
-        p.landTimer = 0.11;
-        p.squashX = 1.25;
-        p.squashY = 0.78;
-        this.spawnDust(p.x, p.y, 6);
+        p.landTimer = 0.11; // 110ms heavy LAND_SQUASH (cancelable into sprint or slash!)
+        p.launchTimer = 0;
+        p.squashX = 1.18;
+        p.squashY = 0.82;
+        // Dual left & right landing dust puffs!
+        for (const side of [-1, 1]) {
+          for (let k = 0; k < 4; k++) {
+            this.particles.push({
+              x: p.x + side * (6 + Math.random() * 6),
+              y: p.y - 2,
+              vx: side * (65 + Math.random() * 95),
+              vy: -18 - Math.random() * 45,
+              size: 3 + Math.random() * 2.5,
+              color: "#cbd5e1",
+              life: 0.24 + Math.random() * 0.14,
+              maxLife: 0.38,
+              gravity: 90,
+            });
+          }
+        }
         if (p.slamActive) {
           p.slamActive = false;
           this.triggerSunSlamImpact(p);
@@ -756,18 +899,46 @@ export class MetroidvaniaEngine {
           soundEngine.playSfx("land_stone", Math.min(0.62, 0.28 + preLandVy / 1400));
         }
       }
-      if (Math.abs(p.vx) > 40) {
-        p.runCycle += dt * 12.5;
-        // Sync ground dust puffs & crisp stone footsteps precisely to foot-strike phase!
+      if (Math.abs(p.vx) > 36) {
+        p.runCycle += dt * (p.isSprinting ? 15.2 : 9.2);
+        // Sync angled sprint heel dust bursts & crisp stone footsteps precisely to foot-strike phase!
         const curSin = Math.sin(p.runCycle);
         if ((p.prevFootSin < 0 && curSin >= 0) || (p.prevFootSin > 0 && curSin <= 0)) {
-          this.spawnDust(p.x - p.facing * 6, p.y, 3);
-          soundEngine.playSfx("footstep_stone", 0.34);
+          if (p.isSprinting) {
+            for (let k = 0; k < 4; k++) {
+              this.particles.push({
+                x: p.x - p.facing * 10,
+                y: p.y - 2,
+                vx: -p.facing * (110 + Math.random() * 120),
+                vy: -25 - Math.random() * 55,
+                size: 2.8 + Math.random() * 2.5,
+                color: k === 0 ? "#fde68a" : "#e2e8f0",
+                life: 0.22 + Math.random() * 0.12,
+                maxLife: 0.34,
+                gravity: 110,
+              });
+            }
+          } else {
+            this.spawnDust(p.x - p.facing * 6, p.y, 2);
+          }
+          soundEngine.playSfx("footstep_stone", p.isSprinting ? 0.38 : 0.26);
         }
         p.prevFootSin = curSin;
       }
     } else if (p.onWall !== 0 && p.vy > 45 && this.tick % 16 === 0) {
       soundEngine.playSfx("wall_slide", 0.24);
+    }
+
+    // Update canonical jumpPhase for 2P WebRTC sync & Verlet cape physics
+    if (!p.onGround) {
+      if (p.flipTimer > 0) p.jumpPhase = "flip";
+      else if (p.launchTimer > 0 || p.vy <= -120) p.jumpPhase = "launch";
+      else if (Math.abs(p.vy) < 120) p.jumpPhase = "apex";
+      else p.jumpPhase = "fall";
+    } else if (p.landTimer > 0) {
+      p.jumpPhase = "land";
+    } else {
+      p.jumpPhase = "none";
     }
 
     // Combat: Primary Melee Attack (3-hit ground combo + Downward Aerial Pogo-Strike!)
@@ -832,13 +1003,30 @@ export class MetroidvaniaEngine {
       p.animState = "WALL_SLIDE";
       p.animProgress = 0;
     } else if (!p.onGround) {
-      p.animState = p.vy < -30 ? "JUMP_RISE" : "FALL";
-      p.animProgress = 0;
-    } else if (p.landTimer > 0 && Math.abs(p.vx) < 90) {
-      p.animState = "LAND";
+      if (p.flipTimer > 0) {
+        p.animState = "DOUBLE_JUMP_FLIP";
+        p.animProgress = 1 - p.flipTimer / 0.32;
+      } else if (p.launchTimer > 0) {
+        p.animState = "JUMP_LAUNCH";
+        p.animProgress = 1 - p.launchTimer / 0.11;
+      } else if (Math.abs(p.vy) < 120) {
+        p.animState = "JUMP_APEX";
+        p.animProgress = 0;
+      } else if (p.vy > 180) {
+        p.animState = "FALL_FAST";
+        p.animProgress = 0;
+      } else {
+        p.animState = p.vy < 0 ? "JUMP_LAUNCH" : "FALL";
+        p.animProgress = 0.5;
+      }
+    } else if (p.landTimer > 0 && !p.isSprinting) {
+      p.animState = "LAND_SQUASH";
       p.animProgress = 1 - p.landTimer / 0.11;
+    } else if (p.skidTimer > 0) {
+      p.animState = "TURN_SKID";
+      p.animProgress = 1 - p.skidTimer / 0.12;
     } else if (Math.abs(p.vx) > 35) {
-      p.animState = "RUN";
+      p.animState = p.isSprinting ? "SPRINT" : "WALK";
       p.animProgress = 0;
     } else {
       p.animState = "IDLE";
@@ -1068,22 +1256,72 @@ export class MetroidvaniaEngine {
     const cx = p.x + (dir === "front" ? p.facing * (weapon.range * (isFinisher ? 0.58 : 0.48)) : 0);
     const cy = p.y - 28 + (dir === "down" ? 34 : dir === "up" ? -34 : 0);
 
+    const wStyle = getWeaponAnimStyle(weapon.id);
     this.slashArcs.push({
       x: p.x,
       y: p.y - 28,
       facing: p.facing,
       dir: isUpwardLift ? "up" : dir,
-      radius: weapon.range * (isFinisher ? 1.24 : 1.0),
-      color: isFinisher ? "#fde047" : weapon.arcColor,
-      glowColor: isFinisher ? "#f97316" : weapon.glowColor,
-      timer: isFinisher ? 0.24 : 0.17,
-      maxTimer: isFinisher ? 0.24 : 0.17,
+      radius: weapon.range * (isFinisher ? 1.4 : 1.0),
+      color: isFinisher ? "#FF8C1A" : weapon.arcColor,
+      glowColor: isFinisher ? "#FFF8E7" : weapon.glowColor,
+      timer: isFinisher ? 0.27 : 0.2,
+      maxTimer: isFinisher ? 0.27 : 0.2,
+      comboStep: p.comboStep,
+      weaponId: weapon.id,
+      weaponStyle: wStyle,
+      isPogo,
+      isEnemy: false,
     });
 
     if (isFinisher) {
-      this.spawnBurst(p.x + p.facing * 42, p.y - 6, "#fbbf24", 16);
-      this.shakeTimer = Math.max(this.shakeTimer, 0.16);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 6);
+      // Hit 3 Ground Impact Shockwave Crack & Upward Spark Fountain!
+      const impactX = p.x + p.facing * 52;
+      this.ringBursts.push({
+        x: impactX,
+        y: p.y - 2,
+        color: "#FF8C1A",
+        radius: 14,
+        maxRadius: 68,
+        flatY: 0.28,
+        timer: 0.34,
+        maxTimer: 0.34,
+        kind: "slam_crack",
+      });
+      for (let k = 0; k < 18; k++) {
+        this.particles.push({
+          x: impactX + (Math.random() - 0.5) * 26,
+          y: p.y - 4,
+          vx: (Math.random() - 0.5) * 210 + p.facing * 60,
+          vy: -170 - Math.random() * 240,
+          size: 2.5 + Math.random() * 3.2,
+          color: k % 3 === 0 ? "#FFF8E7" : k % 2 === 0 ? "#FF8C1A" : "#fbbf24",
+          life: 0.3 + Math.random() * 0.24,
+          maxLife: 0.54,
+          gravity: 560,
+          glow: true,
+        });
+      }
+      this.shakeTimer = Math.max(this.shakeTimer, 0.2);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 7);
+      this.cameraPunchX = p.facing * 4.5;
+      this.cameraPunchY = 2.0;
+    } else if (isUpwardLift) {
+      // Hit 2 Reverse Uppercut lifting embers upward!
+      for (let k = 0; k < 7; k++) {
+        this.particles.push({
+          x: p.x + p.facing * (30 + Math.random() * 26),
+          y: p.y - 18 - Math.random() * 22,
+          vx: p.facing * (45 + Math.random() * 90),
+          vy: -160 - Math.random() * 140,
+          size: 2.2 + Math.random() * 2.2,
+          color: k % 2 === 0 ? "#FFF8E7" : weapon.arcColor,
+          life: 0.22 + Math.random() * 0.16,
+          maxLife: 0.38,
+          gravity: 220,
+          glow: true,
+        });
+      }
     }
 
     // Check breakable walls ('B')
@@ -1119,17 +1357,32 @@ export class MetroidvaniaEngine {
       if (e.dead) continue;
       const ex = e.x;
       const ey = e.y - e.h * 0.5;
-      const rangeBonus = isFinisher ? 1.2 : 1.0;
+      const rangeBonus = isFinisher ? 1.25 : 1.0;
       const hitX = Math.abs(ex - cx) < weapon.range * 0.65 * rangeBonus + e.w * 0.45;
       const hitY = Math.abs(ey - cy) < (dir === "front" ? 50 : weapon.range * 0.65) + e.h * 0.45;
       if (hitX && hitY) {
         this.damageEnemy(e, dmg, weapon.affix, p.id, p.x, isFinisher || isCrit || weapon.damage >= 34);
+        // Bright Star-Burst Impact Flash at exact enemy contact point!
+        this.impactStarbursts.push({
+          x: (p.x + ex) * 0.5 + p.facing * 12,
+          y: ey + (Math.random() - 0.5) * 14,
+          color: isFinisher ? "#FF8C1A" : weapon.arcColor,
+          coreColor: "#FFF8E7",
+          radius: isFinisher ? 34 : 23,
+          rot: Math.random() * Math.PI,
+          timer: isFinisher ? 0.16 : 0.12,
+          maxTimer: isFinisher ? 0.16 : 0.12,
+        });
         if (isUpwardLift && !e.isBoss && !e.floating) {
           e.vy = -240; // Hit 2 reverse cleave lifts light enemies slightly
         }
         if (isFinisher) {
-          this.hitStopTimer = 0.05; // Crisp 50ms finisher freeze-frame
-          if (!e.isBoss) e.vx = p.facing * 320;
+          this.hitStopTimer = Math.max(this.hitStopTimer, 0.055); // 55ms finisher hit-stop!
+          this.cameraPunchX = p.facing * 4.5;
+          if (!e.isBoss) e.vx = p.facing * 340;
+        } else {
+          this.hitStopTimer = Math.max(this.hitStopTimer, 0.035); // Crisp 35ms Hit 1/2 hit-stop!
+          this.cameraPunchX = p.facing * 2.2;
         }
         if (isPogo) pogoHit = true;
 
@@ -1146,14 +1399,27 @@ export class MetroidvaniaEngine {
       }
     }
 
-    // Downward Aerial Pogo Bounce!
+    // Downward Aerial Pogo Bounce + Bright Bounce-Ring Burst!
     if (pogoHit) {
       p.vy = -545;
       p.dashCooldown = 0;
-      p.squashX = 0.8;
-      p.squashY = 1.25;
+      p.airJumpsLeft = 1;
+      p.launchTimer = 0.1;
+      p.squashX = 0.84;
+      p.squashY = 1.18;
       soundEngine.playSfx("pogo_ping", 0.68);
-      this.spawnBurst(p.x, p.y + 4, "#fde047", 10);
+      this.spawnBurst(p.x, p.y + 4, "#fde047", 12);
+      this.ringBursts.push({
+        x: p.x,
+        y: p.y + 6,
+        color: "#FFF8E7",
+        radius: 10,
+        maxRadius: 38,
+        flatY: 0.42,
+        timer: 0.24,
+        maxTimer: 0.24,
+        kind: "pogo",
+      });
     }
   }
 
@@ -1865,6 +2131,7 @@ export class MetroidvaniaEngine {
       glowColor: isUnparryable ? "#dc2626" : "#f59e0b",
       timer: 0.22,
       maxTimer: 0.22,
+      isEnemy: true,
     });
 
     if (move.kind === "shockwave_slam") {

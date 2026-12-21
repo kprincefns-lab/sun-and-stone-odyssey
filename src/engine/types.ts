@@ -5,10 +5,13 @@ import type { AnimState, BonePose } from "./playerAnimations";
 
 export type PingKind = "secret" | "loot" | "heal" | "boss";
 
+export type JumpPhase = "none" | "launch" | "apex" | "flip" | "fall" | "land";
+
 export interface PlayerInput {
   seq: number;
-  moveX: number; // -1..1
+  moveX: number; // -1..1 (analog magnitude: 0.15..0.72 = walk/jog, >=0.72 = full sprint)
   moveY: number; // -1..1 (down > 0.5 for pogo / drop-through / sun-slam)
+  sprintHeld?: boolean;
   jumpHeld: boolean;
   jumpPressed: boolean;
   dashPressed: boolean;
@@ -28,6 +31,7 @@ export function emptyInput(): PlayerInput {
     seq: 0,
     moveX: 0,
     moveY: 0,
+    sprintHeld: false,
     jumpHeld: false,
     jumpPressed: false,
     dashPressed: false,
@@ -90,6 +94,13 @@ export interface PlayerState {
   comboWindowTimer: number;
   animState: AnimState;
   animProgress: number;
+  isSprinting: boolean;
+  jumpPhase: JumpPhase;
+  launchTimer: number;
+  flipTimer: number;
+  skidTimer: number;
+  airJumpsLeft: number;
+  sprintRampTimer: number;
   landTimer: number;
   mantleTimer: number;
   rangedAnimTimer: number;
@@ -213,6 +224,34 @@ export interface SlashArc {
   glowColor: string;
   timer: number;
   maxTimer: number;
+  comboStep?: 0 | 1 | 2 | 3;
+  weaponId?: string;
+  weaponStyle?: "cleave" | "thrust" | "heavy" | "flurry" | "ranged" | "bow";
+  isPogo?: boolean;
+  isEnemy?: boolean;
+}
+
+export interface ImpactStarburst {
+  x: number;
+  y: number;
+  color: string;
+  coreColor: string;
+  radius: number;
+  rot: number;
+  timer: number;
+  maxTimer: number;
+}
+
+export interface RingBurst {
+  x: number;
+  y: number;
+  color: string;
+  radius: number;
+  maxRadius: number;
+  flatY: number; // 0.35 for grounded dust/wind rings, 1.0 for aerial burst
+  timer: number;
+  maxTimer: number;
+  kind: "launch" | "double_jump" | "pogo" | "slam_crack";
 }
 
 export interface FloatingText {

@@ -5,6 +5,12 @@ import { soundEngine } from "./audio";
 import { SilksongAtmosphere } from "./atmosphere";
 import { CapeClothChain, P1_CAPE_STYLE, P2_CAPE_STYLE } from "./clothPhysics";
 import {
+  drawImpactStarbursts,
+  drawRingBursts,
+  drawSprintWindStreaks,
+  drawTaperedSlashVfx,
+} from "./combatVfx";
+import {
   drawEnemyCutoutRig,
   getAllEnemyRigImageUrls,
   renderBossTelegraphSheet as drawBossTelegraphSheet,
@@ -20,7 +26,7 @@ import {
 } from "./skeletonRig";
 import type { MetroidvaniaEngine } from "./simulation";
 import { SeamlessTileRenderer, getAllLevelArtUrls } from "./tileRenderer";
-import type { EnemyState, PlayerState } from "./types";
+import type { EnemyState, PlayerState, SlashArc } from "./types";
 
 export class MetroidvaniaRenderer {
   private images = new Map<string, HTMLImageElement>();
@@ -110,12 +116,12 @@ export class MetroidvaniaRenderer {
     engine.cameraX += (targetCamX - engine.cameraX) * Math.min(1, dt * 8);
     engine.cameraY += (targetCamY - engine.cameraY) * Math.min(1, dt * 8);
 
-    // Camera micro-shake
-    let shakeX = 0;
-    let shakeY = 0;
+    // Camera micro-shake + 4px directional combo-finisher punch
+    let shakeX = engine.cameraPunchX;
+    let shakeY = engine.cameraPunchY;
     if (engine.shakeTimer > 0) {
-      shakeX = (Math.random() - 0.5) * 2 * engine.shakeIntensity;
-      shakeY = (Math.random() - 0.5) * 2 * engine.shakeIntensity;
+      shakeX += (Math.random() - 0.5) * 2 * engine.shakeIntensity;
+      shakeY += (Math.random() - 0.5) * 2 * engine.shakeIntensity;
     }
 
     // 1. Draw Painterly Parallax Background (Screen Space)
@@ -196,16 +202,19 @@ export class MetroidvaniaRenderer {
       }
     }
 
-    // 7. Draw Players
+    // 7. Draw Players + Sprint Wind Streaks + Jump/Slam Ring Bursts
+    drawRingBursts(ctx, engine.ringBursts);
     for (const p of engine.players) {
       if (p.active) this.drawPlayer(ctx, p, engine.players[1].active, dt);
     }
+    drawSprintWindStreaks(ctx, engine.players, this.time);
 
     // 7b. Warm additive brazier/lantern light pools cast onto stone & heroes' capes + drifting petals/spores/rain
     this.atmosphere.drawWarmLightsAndParticles(ctx, this.time);
 
-    // 8. Draw Slash Arcs, Projectiles & Particles
-    this.drawSlashArcs(ctx, engine);
+    // 8. Draw 3-Layer Tapered Slash VFX, Impact Starbursts, Projectiles & Particles
+    drawTaperedSlashVfx(ctx, engine.slashArcs);
+    drawImpactStarbursts(ctx, engine.impactStarbursts);
     this.drawProjectiles(ctx, engine);
     this.drawParticles(ctx, engine);
     this.drawPings(ctx, engine);
@@ -417,6 +426,8 @@ export class MetroidvaniaRenderer {
       facing: p.facing,
       onGround: p.onGround,
       dashingOrGrappling: isDashingOrGrappling,
+      isSprinting: p.isSprinting,
+      jumpPhase: p.jumpPhase,
       aimAngle: p.aimAngle ?? 0,
       dt: Math.max(dt, 1 / 120),
     });
@@ -695,31 +706,321 @@ export class MetroidvaniaRenderer {
     }
   }
 
-  private drawSlashArcs(ctx: CanvasRenderingContext2D, engine: MetroidvaniaEngine) {
-    for (const arc of engine.slashArcs) {
-      const prog = 1 - arc.timer / arc.maxTimer;
-      ctx.save();
-      ctx.translate(arc.x, arc.y);
-      ctx.globalAlpha = Math.max(0, 1 - prog * 0.9);
-      ctx.strokeStyle = arc.color;
-      ctx.shadowColor = arc.glowColor;
-      ctx.shadowBlur = 16;
-      ctx.lineWidth = 10 * (1 - prog * 0.55);
-      ctx.lineCap = "round";
+  /**
+   * Renders the 2x5 Polished Motion & Multi-Layer Slash VFX Verification Sheet against
+   * the Silksong Tenochtitlan backdrop (used by Playwright to generate qa/polished_motion_vfx_sheet.png).
+   */
+  public renderPolishedMotionVfxSheet(targetCanvas: HTMLCanvasElement) {
+    type CellSpec = {
+      label: string;
+      sub: string;
+      state: AnimState;
+      progress: number;
+      vx: number;
+      vy: number;
+      isSprinting?: boolean;
+      jumpPhase?: string;
+      liftY?: number;
+      comboSlash?: 1 | 2 | 3;
+      ring?: "launch" | "double_jump" | "slam_crack";
+      heelDust?: boolean;
+      dualLandDust?: boolean;
+      windStreaks?: boolean;
+    };
 
+    const cells: CellSpec[] = [
+      { label: "WALK (GEAR 1)", sub: "8 deg upright jog", state: "WALK", progress: 0, vx: 170, vy: 0 },
+      {
+        label: "FULL SPRINT (1.35x)",
+        sub: "28 deg lean + horiz cape",
+        state: "SPRINT",
+        progress: 0,
+        vx: 360,
+        vy: 0,
+        isSprinting: true,
+        heelDust: true,
+        windStreaks: true,
+      },
+      {
+        label: "JUMP LAUNCH",
+        sub: "1.16x stretch + dust ring",
+        state: "JUMP_LAUNCH",
+        progress: 0.6,
+        vx: 160,
+        vy: -560,
+        jumpPhase: "launch",
+        liftY: 22,
+        ring: "launch",
+      },
+      {
+        label: "JUMP APEX TUCK",
+        sub: "weightless mid-air coil",
+        state: "JUMP_APEX",
+        progress: 0,
+        vx: 140,
+        vy: 0,
+        jumpPhase: "apex",
+        liftY: 30,
+      },
+      {
+        label: "FALL FAST",
+        sub: "arms wide + overhead cape",
+        state: "FALL_FAST",
+        progress: 0,
+        vx: 120,
+        vy: 480,
+        jumpPhase: "fall",
+        liftY: 24,
+      },
+      {
+        label: "LAND SQUASH",
+        sub: "1.18x W / 0.82x H + dust",
+        state: "LAND_SQUASH",
+        progress: 0.35,
+        vx: 40,
+        vy: 0,
+        jumpPhase: "land",
+        dualLandDust: true,
+      },
+      {
+        label: "DOUBLE-JUMP FLIP",
+        sub: "360 somersault + wind ring",
+        state: "DOUBLE_JUMP_FLIP",
+        progress: 0.36,
+        vx: 190,
+        vy: -420,
+        jumpPhase: "flip",
+        liftY: 32,
+        ring: "double_jump",
+      },
+      {
+        label: "COMBO 1 CLEAVE",
+        sub: "3-layer tapered crescent",
+        state: "COMBO_1",
+        progress: 0.42,
+        vx: 220,
+        vy: 0,
+        comboSlash: 1,
+      },
+      {
+        label: "COMBO 2 UPPERCUT",
+        sub: "reverse upward sweep",
+        state: "COMBO_2",
+        progress: 0.44,
+        vx: 200,
+        vy: -60,
+        comboSlash: 2,
+      },
+      {
+        label: "COMBO 3 FINISHER",
+        sub: "200 deg slam + shockwave",
+        state: "COMBO_3",
+        progress: 0.56,
+        vx: 260,
+        vy: 90,
+        comboSlash: 3,
+        ring: "slam_crack",
+      },
+    ];
+
+    const cols = 5;
+    const rows = 2;
+    const cellW = 290;
+    const cellH = 244;
+    const W = cols * cellW;
+    const H = rows * cellH + 46;
+    targetCanvas.width = W;
+    targetCanvas.height = H;
+    const ctx = targetCanvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.fillStyle = "#0b0e19";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#fde047";
+    ctx.font = "900 17px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(
+      "SUN & STONE — ANALOG SPRINT, EXAGGERATED JUMPING, MULTI-LAYER 3-HIT SLASH VFX & COMBO JUICE",
+      18,
+      30
+    );
+
+    const bgImg = this.getImg(BIOMES.tenochtitlan.bgImage);
+    const surfImg = this.getImg("/assets/level/surface_tenochtitlan.jpg");
+
+    cells.forEach((cell, idx) => {
+      const c = idx % cols;
+      const r = Math.floor(idx / cols);
+      const x0 = c * cellW;
+      const y0 = 46 + r * cellH;
+      const groundY = y0 + cellH - 46;
+
+      ctx.save();
       ctx.beginPath();
-      if (arc.dir === "down") {
-        ctx.arc(0, 14, arc.radius * 0.68, 0.25, Math.PI - 0.25);
-      } else if (arc.dir === "up") {
-        ctx.arc(0, -14, arc.radius * 0.68, Math.PI + 0.25, Math.PI * 2 - 0.25);
-      } else if (arc.facing === 1) {
-        ctx.arc(12, 0, arc.radius * 0.72, -1.05, 0.95);
+      ctx.rect(x0 + 3, y0 + 3, cellW - 6, cellH - 6);
+      ctx.clip();
+
+      // Draw actual Silksong Tenochtitlan sunset backdrop inside each cell for true contrast verification!
+      if (bgImg) {
+        ctx.drawImage(bgImg, x0 + 3 - c * 40, y0 + 3, cellW * 1.45, cellH);
+        ctx.fillStyle = "rgba(8, 11, 22, 0.42)";
+        ctx.fillRect(x0 + 3, y0 + 3, cellW - 6, cellH - 6);
       } else {
-        ctx.arc(-12, 0, arc.radius * 0.72, Math.PI - 0.95, Math.PI + 1.05);
+        ctx.fillStyle = "#141b2e";
+        ctx.fillRect(x0 + 3, y0 + 3, cellW - 6, cellH - 6);
       }
-      ctx.stroke();
+
+      // Ground stone floor strip using seamless Tenochtitlan masonry texture
+      if (surfImg) {
+        ctx.drawImage(surfImg, x0 + 3, groundY, cellW - 6, 44);
+      } else {
+        ctx.fillStyle = "#3b2c20";
+        ctx.fillRect(x0 + 3, groundY, cellW - 6, 44);
+      }
+      ctx.fillStyle = "#d6b37d";
+      ctx.fillRect(x0 + 3, groundY, cellW - 6, 3);
+
+      const scale = 1.85;
+      const rootX = x0 + cellW * (cell.comboSlash ? 0.36 : 0.48);
+      const rootY = groundY - (cell.liftY ?? 0);
+      const wx = rootX / scale;
+      const wy = rootY / scale;
+
+      const pose = sampleAnimationPose(
+        cell.state,
+        cell.state === "SPRINT" ? 0.11 : cell.state === "WALK" ? 0.16 : 0.35,
+        cell.progress,
+        "cleave"
+      );
+      const solved = solveSkeletonFK("p1", wx, wy, 1, pose);
+
+      // Warm up Verlet cape chain for 20 frames with exact sprint/apex/fall/combo physics
+      const cape = new CapeClothChain();
+      cape.reset(solved.capeX, solved.capeY, 1);
+      for (let k = 0; k < 20; k++) {
+        cape.update(solved.capeX, solved.capeY, cell.vx, cell.vy, 1, false, 1 / 60, {
+          isSprinting: cell.isSprinting,
+          jumpPhase: cell.jumpPhase,
+          slashImpulse: cell.comboSlash ? (cell.comboSlash === 3 ? 1.6 : 1.0) : 0,
+        });
+      }
+
+      ctx.save();
+      ctx.scale(scale, scale);
+
+      // Ring bursts (Jump Launch / Double-Jump Flip / Hit-3 Ground Shockwave Crack)
+      if (cell.ring) {
+        drawRingBursts(ctx, [
+          {
+            x: cell.ring === "slam_crack" ? wx + 36 : wx,
+            y: cell.ring === "double_jump" ? wy + 8 : groundY / scale - 2,
+            color:
+              cell.ring === "double_jump"
+                ? "#2dd4bf"
+                : cell.ring === "slam_crack"
+                  ? "#FF8C1A"
+                  : "#e2e8f0",
+            radius: 12,
+            maxRadius: cell.ring === "slam_crack" ? 56 : 36,
+            flatY: 0.32,
+            timer: 0.14,
+            maxTimer: 0.28,
+            kind: cell.ring,
+          },
+        ]);
+      }
+
+      // Draw articulated hero + Verlet cape + Macuahuitl
+      drawCutoutSkeleton(ctx, "p1", solved, 1, "macuahuitl", (s) => this.getImg(s), {
+        cape,
+        capeStyle: P1_CAPE_STYLE,
+      });
+
+      // Sprint wind-streak lines & heel dust bursts
+      if (cell.windStreaks) {
+        ctx.strokeStyle = "rgba(248, 250, 252, 0.58)";
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < 3; i++) {
+          ctx.beginPath();
+          ctx.moveTo(wx - 12 - i * 8, wy - 12 - i * 14);
+          ctx.lineTo(wx - 36 - i * 10, wy - 12 - i * 14);
+          ctx.stroke();
+        }
+      }
+      if (cell.heelDust) {
+        for (let k = 0; k < 5; k++) {
+          ctx.fillStyle = k % 2 === 0 ? "#fde68a" : "#e2e8f0";
+          ctx.globalAlpha = 0.8 - k * 0.12;
+          ctx.beginPath();
+          ctx.arc(wx - 14 - k * 5.5, wy - 3 - k * 2.4, 3.2 - k * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (cell.dualLandDust) {
+        for (const side of [-1, 1]) {
+          for (let k = 0; k < 4; k++) {
+            ctx.fillStyle = "#e2e8f0";
+            ctx.globalAlpha = 0.85 - k * 0.15;
+            ctx.beginPath();
+            ctx.arc(wx + side * (12 + k * 6), wy - 2 - k * 2, 3.5 - k * 0.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Multi-layer 3-layer tapered crescent slash VFX + impact starburst for COMBO 1/2/3!
+      if (cell.comboSlash) {
+        const previewArc: SlashArc = {
+          x: wx,
+          y: wy - 28,
+          facing: 1,
+          dir: cell.comboSlash === 2 ? "up" : "front",
+          radius: cell.comboSlash === 3 ? 64 : 50,
+          color: "#FF8C1A",
+          glowColor: "#FFF8E7",
+          timer: 0.17,
+          maxTimer: 0.24,
+          comboStep: cell.comboSlash,
+          weaponId: "macuahuitl",
+          weaponStyle: "cleave",
+          isPogo: false,
+        };
+        drawTaperedSlashVfx(ctx, [previewArc]);
+        drawImpactStarbursts(ctx, [
+          {
+            x: wx + (cell.comboSlash === 3 ? 44 : 38),
+            y: wy - (cell.comboSlash === 2 ? 42 : cell.comboSlash === 3 ? 16 : 28),
+            color: "#FF8C1A",
+            coreColor: "#FFF8E7",
+            radius: cell.comboSlash === 3 ? 22 : 16,
+            rot: 0.35,
+            timer: 0.09,
+            maxTimer: 0.14,
+          },
+        ]);
+      }
+
       ctx.restore();
-    }
+
+      // Clean dark header & footer pills for crystal-clear cell labeling
+      ctx.fillStyle = "rgba(8, 12, 24, 0.78)";
+      ctx.fillRect(x0 + 3, y0 + 3, cellW - 6, 24);
+      ctx.fillRect(x0 + 3, y0 + cellH - 25, cellW - 6, 22);
+      ctx.fillStyle = cell.comboSlash ? "#FF8C1A" : "#fde047";
+      ctx.font = "900 11px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(cell.label, x0 + cellW / 2, y0 + 19);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = "bold 10px sans-serif";
+      ctx.fillText(cell.sub, x0 + cellW / 2, y0 + cellH - 10);
+
+      ctx.restore();
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.35)";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(x0 + 3, y0 + 3, cellW - 6, cellH - 6);
+    });
   }
 
   private drawProjectiles(ctx: CanvasRenderingContext2D, engine: MetroidvaniaEngine) {

@@ -105,6 +105,9 @@ export interface SolvedSkeleton {
   aThighB: number;
   aShinB: number;
   aWeapon: number;
+  bodySpin: number;
+  scaleX: number;
+  scaleY: number;
 }
 
 function rotPt(
@@ -210,11 +213,14 @@ export function solveSkeletonFK(
     aThighB,
     aShinB,
     aWeapon,
+    bodySpin: pose.bodySpin ?? 0,
+    scaleX: sx,
+    scaleY: sy,
   };
 }
 
 /**
- * Per-hero stateful rig animator managing smooth 90ms cross-fade pose blending
+ * Per-hero stateful rig animator managing smooth 70-100ms cross-fade pose blending
  * and live 6-node Verlet cape physics.
  */
 export class HeroRigInstance {
@@ -245,6 +251,8 @@ export class HeroRigInstance {
     facing: 1 | -1;
     onGround: boolean;
     dashingOrGrappling: boolean;
+    isSprinting?: boolean;
+    jumpPhase?: string;
     aimAngle?: number;
     dt: number;
     instantPose?: boolean;
@@ -258,7 +266,13 @@ export class HeroRigInstance {
       this.currentState = params.animState;
       this.blendTimer = params.instantPose ? 1 : 0;
       this.blendDuration =
-        params.animState.startsWith("COMBO_") || params.animState === "DASH" ? 0.065 : 0.1;
+        params.animState.startsWith("COMBO_") ||
+        params.animState === "DASH" ||
+        params.animState === "JUMP_LAUNCH" ||
+        params.animState === "DOUBLE_JUMP_FLIP" ||
+        params.animState === "LAND_SQUASH"
+          ? 0.055
+          : 0.095;
     }
 
     let targetPose = sampleAnimationPose(
@@ -269,21 +283,23 @@ export class HeroRigInstance {
       params.aimAngle
     );
 
-    // Upper-body layering: keep legs running/jumping while aiming RANGED_SHOT or GRAPPLE_ZIP
+    // Upper-body layering: keep legs walking/sprinting/jumping while aiming RANGED_SHOT or GRAPPLE_ZIP
     if (
       (params.animState === "RANGED_SHOT" || params.animState === "GRAPPLE_ZIP") &&
       (Math.abs(params.vx) > 25 || !params.onGround)
     ) {
       const locoState: AnimState = !params.onGround
         ? params.vy < 0
-          ? "JUMP_RISE"
-          : "FALL"
-        : "RUN";
-      const locoPose = sampleAnimationPose(locoState, this.clock, 0, wStyle);
+          ? "JUMP_LAUNCH"
+          : "FALL_FAST"
+        : params.isSprinting
+          ? "SPRINT"
+          : "WALK";
+      const locoPose = sampleAnimationPose(locoState, this.clock, 0.5, wStyle);
       targetPose = layerUpperBodyAim(locoPose, targetPose, 1.0);
     }
 
-    if (params.instantPose) {
+    if (params.instantPose || params.animState === "DOUBLE_JUMP_FLIP") {
       this.blendedPose = targetPose;
       this.blendTimer = 1;
     } else {
@@ -299,6 +315,13 @@ export class HeroRigInstance {
       this.blendedPose
     );
 
+    // Violent cape snap impulse during the snap phase of combo swings!
+    const isComboSnap =
+      params.animState.startsWith("COMBO_") &&
+      params.animProgress >= 0.18 &&
+      params.animProgress <= 0.58;
+    const slashImpulse = isComboSnap ? (params.animState === "COMBO_3" ? 1.55 : 1.0) : 0;
+
     this.cape.update(
       solved.capeX,
       solved.capeY,
@@ -306,7 +329,12 @@ export class HeroRigInstance {
       params.vy,
       params.facing,
       params.dashingOrGrappling,
-      params.dt
+      params.dt,
+      {
+        isSprinting: params.isSprinting || params.animState === "SPRINT",
+        jumpPhase: params.jumpPhase,
+        slashImpulse,
+      }
     );
 
     return solved;
@@ -353,9 +381,16 @@ export function drawCutoutSkeleton(
   ctx.save();
   if (options?.alpha !== undefined) ctx.globalAlpha *= options.alpha;
 
-  // 1. Physics Cape behind body
+  // 1. Physics Cape behind body (stays in world space so it trails cleanly even during somersaults!)
   if (options?.cape && options?.capeStyle) {
     options.cape.render(ctx, options.capeStyle, facing, !!options.dashing);
+  }
+
+  // Optional 360-degree tucked somersault spin cleanly around pelvis pivot (zero limb detachment!)
+  if (Math.abs(solved.bodySpin) > 0.001) {
+    ctx.translate(solved.pelvisX, solved.pelvisY);
+    ctx.rotate(solved.bodySpin * facing);
+    ctx.translate(-solved.pelvisX, -solved.pelvisY);
   }
 
   const drawPart = (key: string, wx: number, wy: number, ang: number) => {
