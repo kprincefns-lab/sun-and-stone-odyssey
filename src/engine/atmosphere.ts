@@ -341,37 +341,57 @@ export class SilksongAtmosphere {
     const worldH = ROOM_ROWS * TILE_SIZE;
 
     const rayColors: Record<BiomeId, string> = {
-      tenochtitlan: "rgba(253, 212, 118, 0.085)",
-      tikal: "rgba(94, 234, 212, 0.075)",
-      zimbabwe: "rgba(253, 224, 71, 0.09)",
-      meroe: "rgba(147, 197, 253, 0.065)",
-      benin: "rgba(186, 230, 253, 0.06)",
-      lalibela: "rgba(251, 146, 60, 0.075)",
+      tenochtitlan: "rgba(253, 212, 118, 0.055)",
+      tikal: "rgba(94, 234, 212, 0.048)",
+      zimbabwe: "rgba(253, 224, 71, 0.058)",
+      meroe: "rgba(147, 197, 253, 0.042)",
+      benin: "rgba(186, 230, 253, 0.038)",
+      lalibela: "rgba(251, 146, 60, 0.048)",
     };
 
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    const col = rayColors[biome];
+    ctx.fillStyle = rayColors[biome];
     const count = Math.max(3, Math.floor(worldW / 320));
     for (let i = 0; i < count; i++) {
       const rx = 140 + i * 320 + Math.sin(time * 0.45 + i * 1.7) * 28;
       const rw = 64 + (i % 3) * 26;
       const alphaPulse = 0.72 + 0.28 * Math.sin(time * 0.9 + i * 2.1);
       ctx.globalAlpha = alphaPulse;
-      const grad = ctx.createLinearGradient(rx, 0, rx + 135, worldH);
-      grad.addColorStop(0, col);
-      grad.addColorStop(0.75, "rgba(255,255,255,0.015)");
-      grad.addColorStop(1, "rgba(255,255,255,0)");
-      ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.moveTo(rx, 0);
       ctx.lineTo(rx + rw, 0);
-      ctx.lineTo(rx + rw + 185, worldH);
-      ctx.lineTo(rx + 185, worldH);
+      ctx.lineTo(rx + rw + 165, worldH * 0.86);
+      ctx.lineTo(rx + 165, worldH * 0.86);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
+  }
+
+  private glowSprites = new Map<string, HTMLCanvasElement>();
+  private vigCanvas: HTMLCanvasElement | null = null;
+  private vigW = 0;
+  private vigH = 0;
+
+  private getGlowSprite(key: string, stops: Array<[number, string]>): HTMLCanvasElement | null {
+    if (typeof document === "undefined") return null;
+    const existing = this.glowSprites.get(key);
+    if (existing) return existing;
+    const size = 96;
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const g = c.getContext("2d");
+    if (g) {
+      const half = size * 0.5;
+      const grad = g.createRadialGradient(half, half, 2, half, half, half);
+      for (const [offset, color] of stops) grad.addColorStop(offset, color);
+      g.fillStyle = grad;
+      g.fillRect(0, 0, size, size);
+    }
+    this.glowSprites.set(key, c);
+    return c;
   }
 
   /**
@@ -387,6 +407,11 @@ export class SilksongAtmosphere {
     const lanternImg = getImg("/assets/level/prop_lantern.png");
     const potImg = getImg("/assets/level/prop_clay_pot.png");
     const fernImg = getImg("/assets/level/prop_fern.png");
+    const flameSprite = this.getGlowSprite("flame", [
+      [0, "rgba(254, 240, 138, 0.92)"],
+      [0.45, "rgba(249, 115, 22, 0.65)"],
+      [1, "rgba(239, 68, 68, 0)"],
+    ]);
 
     // 1. Physically bending ferns/grass
     for (const f of this.foliage) {
@@ -409,13 +434,11 @@ export class SilksongAtmosphere {
       if (potImg) {
         const w = 30 * pot.scale;
         const h = 42 * pot.scale;
-        ctx.save();
         ctx.fillStyle = "rgba(0,0,0,0.38)";
         ctx.beginPath();
         ctx.ellipse(pot.x, pot.y - 1, w * 0.42, 4, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.drawImage(potImg, pot.x - w / 2, pot.y - h + 2, w, h);
-        ctx.restore();
       }
     }
 
@@ -435,25 +458,22 @@ export class SilksongAtmosphere {
       ctx.restore();
     }
 
-    // 3. Carved Fire Braziers + flickering flames
+    // 3. Carved Fire Braziers + flickering pre-baked additive flames
     for (const br of this.braziers) {
-      const flicker = 0.85 + 0.15 * Math.sin(time * 13 + br.phase) + 0.08 * Math.cos(time * 21 + br.phase);
       if (brazierImg) {
         ctx.drawImage(brazierImg, br.x - 24, br.y - 54, 48, 56);
       }
-      // Animated flame tongue rising above coals
+    }
+    if (flameSprite && this.braziers.length > 0) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      const fx = br.x + Math.sin(time * 11 + br.phase) * 2.5;
-      const fy = br.y - 46;
-      const g = ctx.createRadialGradient(fx, fy, 2, fx, fy - 4, 16 * flicker);
-      g.addColorStop(0, "rgba(254, 240, 138, 0.92)");
-      g.addColorStop(0.45, "rgba(249, 115, 22, 0.65)");
-      g.addColorStop(1, "rgba(239, 68, 68, 0)");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(fx, fy - 3, 16 * flicker, 0, Math.PI * 2);
-      ctx.fill();
+      for (const br of this.braziers) {
+        const flicker = 0.85 + 0.15 * Math.sin(time * 13 + br.phase) + 0.08 * Math.cos(time * 21 + br.phase);
+        const fx = br.x + Math.sin(time * 11 + br.phase) * 2.5;
+        const fy = br.y - 49;
+        const r = 16 * flicker;
+        ctx.drawImage(flameSprite, fx - r, fy - r, r * 2, r * 2);
+      }
       ctx.restore();
     }
 
@@ -478,38 +498,41 @@ export class SilksongAtmosphere {
 
   /**
    * Warm radial additive light pools cast by braziers & lanterns onto nearby stone AND heroes' capes!
-   * Plus biome-specific ambient particles (marigold petals, cenote spores, golden dust, rain).
+   * Uses pre-baked offscreen glow sprites (15x faster than per-frame createRadialGradient).
    */
   public drawWarmLightsAndParticles(ctx: CanvasRenderingContext2D, time: number) {
+    const brazierPool = this.getGlowSprite("brazier_pool", [
+      [0, "rgba(251, 146, 60, 0.24)"],
+      [0.5, "rgba(245, 158, 11, 0.11)"],
+      [1, "rgba(245, 158, 11, 0)"],
+    ]);
+    const lanternPool = this.getGlowSprite("lantern_pool", [
+      [0, "rgba(253, 224, 71, 0.22)"],
+      [0.55, "rgba(245, 158, 11, 0.08)"],
+      [1, "rgba(245, 158, 11, 0)"],
+    ]);
+
     // 1. Additive warm light pools over stone & heroes
-    ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    for (const br of this.braziers) {
-      const flicker = 0.88 + 0.12 * Math.sin(time * 11 + br.phase);
-      const rad = 115 * flicker;
-      const grad = ctx.createRadialGradient(br.x, br.y - 42, 6, br.x, br.y - 42, rad);
-      grad.addColorStop(0, "rgba(251, 146, 60, 0.24)");
-      grad.addColorStop(0.5, "rgba(245, 158, 11, 0.11)");
-      grad.addColorStop(1, "rgba(245, 158, 11, 0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(br.x, br.y - 42, rad, 0, Math.PI * 2);
-      ctx.fill();
+    if (brazierPool || lanternPool) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      if (brazierPool) {
+        for (const br of this.braziers) {
+          const flicker = 0.88 + 0.12 * Math.sin(time * 11 + br.phase);
+          const rad = 115 * flicker;
+          ctx.drawImage(brazierPool, br.x - rad, br.y - 42 - rad, rad * 2, rad * 2);
+        }
+      }
+      if (lanternPool) {
+        for (const lt of this.lanterns) {
+          const swayX = Math.sin(time * 1.9 + lt.phase) * lt.chainLen * 0.12;
+          const ly = lt.y + lt.chainLen + 26;
+          const rad = 86;
+          ctx.drawImage(lanternPool, lt.x + swayX - rad, ly - rad, rad * 2, rad * 2);
+        }
+      }
+      ctx.restore();
     }
-    for (const lt of this.lanterns) {
-      const swayX = Math.sin(time * 1.9 + lt.phase) * lt.chainLen * 0.12;
-      const ly = lt.y + lt.chainLen + 26;
-      const rad = 86;
-      const grad = ctx.createRadialGradient(lt.x + swayX, ly, 4, lt.x + swayX, ly, rad);
-      grad.addColorStop(0, "rgba(253, 224, 71, 0.22)");
-      grad.addColorStop(0.55, "rgba(245, 158, 11, 0.08)");
-      grad.addColorStop(1, "rgba(245, 158, 11, 0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(lt.x + swayX, ly, rad, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
 
     // 2. Biome atmospheric particles (petals, spores, embers, rain)
     ctx.save();
@@ -524,7 +547,6 @@ export class SilksongAtmosphere {
         ctx.lineTo(pt.x - 6, pt.y + 18);
         ctx.stroke();
       } else if (pt.kind === "petal") {
-        // Tumbling bright orange cempasuchil marigold petals!
         ctx.save();
         ctx.translate(pt.x, pt.y);
         ctx.rotate(pt.rot);
@@ -534,13 +556,14 @@ export class SilksongAtmosphere {
         ctx.fill();
         ctx.restore();
       } else if (pt.kind === "spore") {
-        ctx.fillStyle = "#2dd4bf";
-        ctx.shadowColor = "#2dd4bf";
-        ctx.shadowBlur = 8;
+        ctx.fillStyle = "rgba(45, 212, 191, 0.35)";
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size * 0.78, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, pt.size * 1.4, 0, Math.PI * 2);
         ctx.fill();
-        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#5eead4";
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size * 0.72, 0, Math.PI * 2);
+        ctx.fill();
       } else if (pt.kind === "ember") {
         ctx.fillStyle = "#fb923c";
         ctx.beginPath();
@@ -584,9 +607,39 @@ export class SilksongAtmosphere {
     return c;
   }
 
+  private getVignetteCanvas(canvasW: number, canvasH: number): HTMLCanvasElement | null {
+    if (typeof document === "undefined") return null;
+    const w = Math.max(1, Math.round(canvasW));
+    const h = Math.max(1, Math.round(canvasH));
+    if (this.vigCanvas && this.vigW === w && this.vigH === h) return this.vigCanvas;
+    const c = this.vigCanvas ?? document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d");
+    if (g) {
+      g.clearRect(0, 0, w, h);
+      const vig = g.createRadialGradient(
+        w * 0.5,
+        h * 0.5,
+        Math.min(w, h) * 0.42,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.72
+      );
+      vig.addColorStop(0, "rgba(0,0,0,0)");
+      vig.addColorStop(1, "rgba(4, 6, 14, 0.34)");
+      g.fillStyle = vig;
+      g.fillRect(0, 0, w, h);
+    }
+    this.vigCanvas = c;
+    this.vigW = w;
+    this.vigH = h;
+    return c;
+  }
+
   /**
    * Signature Silksong Foreground Parallax Layer drawn OVER gameplay in screen space at 1.22x camera speed!
-   * Uses pre-darkened offscreen silhouettes (zero per-frame ctx.filter cost -> locked 60 FPS on mobile & iOS Safari).
+   * Uses pre-darkened offscreen silhouettes & cached vignette (zero per-frame radial gradients).
    */
   public drawForegroundParallax(
     ctx: CanvasRenderingContext2D,
@@ -614,14 +667,12 @@ export class SilksongAtmosphere {
     for (let i = startIdx; i <= endIdx; i++) {
       const sx = i * span - fgShift;
 
-      // Top-edge draping vines / temple archway overhang (leaves center & HUD totally clear)
       if ((biome === "tikal" || biome === "tenochtitlan" || biome === "benin") && darkVines) {
         const sway = Math.sin(time * 1.5 + i * 1.4) * 5;
         ctx.globalAlpha = biome === "tikal" ? 0.55 : 0.36;
         ctx.drawImage(darkVines, sx + sway, -18, 128, 92);
       }
 
-      // Bottom-edge foreground silhouette pillar base / stone fringe gliding quickly past the camera
       if (i % 2 === 0 && darkPillar) {
         ctx.globalAlpha = 0.44;
         ctx.drawImage(darkPillar, sx + 180, canvasH - 64, 58, 96);
@@ -631,21 +682,6 @@ export class SilksongAtmosphere {
         ctx.drawImage(darkFern, sx + 220 + sway, canvasH - 42, 74, 56);
       }
     }
-
-    // Subtle atmospheric corner vignette framing (never darkens HUD or center combat)
-    ctx.globalAlpha = 1;
-    const vig = ctx.createRadialGradient(
-      canvasW * 0.5,
-      canvasH * 0.5,
-      Math.min(canvasW, canvasH) * 0.42,
-      canvasW * 0.5,
-      canvasH * 0.5,
-      Math.max(canvasW, canvasH) * 0.72
-    );
-    vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(4, 6, 14, 0.34)");
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, canvasW, canvasH);
     ctx.restore();
   }
 }

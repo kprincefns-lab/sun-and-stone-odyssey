@@ -38,6 +38,37 @@ export class MetroidvaniaRenderer {
     new HeroRigInstance("p2"),
   ];
   private enemyRuntimes = new Map<string, EnemyRigRuntime>();
+  private bgCache = new Map<string, HTMLCanvasElement>();
+
+  private getBakedBackground(
+    biomeId: string,
+    bgImg: HTMLImageElement,
+    drawW: number,
+    drawH: number
+  ): HTMLCanvasElement | null {
+    if (typeof document === "undefined") return null;
+    const w = Math.max(1, Math.round(drawW));
+    const h = Math.max(1, Math.round(drawH));
+    const key = `${biomeId}|${w}x${h}`;
+    const existing = this.bgCache.get(key);
+    if (existing) return existing;
+    if (this.bgCache.size > 6) this.bgCache.clear();
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d", { alpha: false });
+    if (g) {
+      g.drawImage(bgImg, 0, 0, w, h);
+      const grad = g.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "rgba(7, 9, 18, 0.28)");
+      grad.addColorStop(0.55, "rgba(7, 9, 18, 0.20)");
+      grad.addColorStop(1, "rgba(7, 9, 18, 0.52)");
+      g.fillStyle = grad;
+      g.fillRect(0, 0, w, h);
+    }
+    this.bgCache.set(key, c);
+    return c;
+  }
 
   constructor() {
     if (typeof window !== "undefined") {
@@ -128,29 +159,29 @@ export class MetroidvaniaRenderer {
       shakeY += (Math.random() - 0.5) * 2 * engine.shakeIntensity;
     }
 
-    // 1. Draw Painterly Parallax Background (Screen Space)
-    ctx.save();
-    ctx.fillStyle = "#0b0d17";
-    ctx.fillRect(0, 0, canvasW, canvasH);
-
+    // 1. Draw Painterly Parallax Background (1 single pre-scaled opaque blit!)
     const bgImg = this.getImg(biome.bgImage);
     if (bgImg) {
       const parallaxRatio = 0.22;
       const bgScale = Math.max((canvasW * 1.18) / bgImg.width, (canvasH * 1.12) / bgImg.height);
-      const drawW = bgImg.width * bgScale;
-      const drawH = bgImg.height * bgScale;
+      const drawW = Math.round(bgImg.width * bgScale);
+      const drawH = Math.round(bgImg.height * bgScale);
       const maxShiftX = Math.max(0, drawW - canvasW);
       const normX = worldW > viewW ? engine.cameraX / (worldW - viewW) : 0.5;
-      const bx = -normX * maxShiftX * parallaxRatio - (drawW - canvasW) * 0.35;
-      const by = -(drawH - canvasH) * 0.45;
-      ctx.drawImage(bgImg, bx, by, drawW, drawH);
-
-      // Subtle atmospheric scrim so foreground silhouettes pop with Silksong/Dead Cells contrast
-      const grad = ctx.createLinearGradient(0, 0, 0, canvasH);
-      grad.addColorStop(0, "rgba(7, 9, 18, 0.28)");
-      grad.addColorStop(0.55, "rgba(7, 9, 18, 0.20)");
-      grad.addColorStop(1, "rgba(7, 9, 18, 0.52)");
-      ctx.fillStyle = grad;
+      const bx = Math.round(-normX * maxShiftX * parallaxRatio - (drawW - canvasW) * 0.35);
+      const by = Math.round(-(drawH - canvasH) * 0.45);
+      const bakedBg = this.getBakedBackground(activeBiomeId, bgImg, drawW, drawH);
+      if (bakedBg) {
+        const sx = Math.max(0, -bx);
+        const sy = Math.max(0, -by);
+        const sw = Math.min(bakedBg.width - sx, canvasW);
+        const sh = Math.min(bakedBg.height - sy, canvasH);
+        ctx.drawImage(bakedBg, sx, sy, sw, sh, Math.max(0, bx), Math.max(0, by), sw, sh);
+      } else {
+        ctx.drawImage(bgImg, bx, by, drawW, drawH);
+      }
+    } else {
+      ctx.fillStyle = "#0b0d17";
       ctx.fillRect(0, 0, canvasW, canvasH);
     }
 
@@ -159,7 +190,6 @@ export class MetroidvaniaRenderer {
       ctx.fillStyle = "rgba(186, 230, 253, 0.16)";
       ctx.fillRect(0, 0, canvasW, canvasH);
     }
-    ctx.restore();
 
     // Update interactive bending foliage, destructible pots & biome particles
     this.atmosphere.update(engine, Math.max(dt, 1 / 120), (px, py) => {
@@ -168,9 +198,11 @@ export class MetroidvaniaRenderer {
     });
 
     // 2. Enter World Camera Transform
+    const camX = Math.round(engine.cameraX + shakeX);
+    const camY = Math.round(engine.cameraY + shakeY);
     ctx.save();
     ctx.scale(scale, scale);
-    ctx.translate(-Math.round(engine.cameraX + shakeX), -Math.round(engine.cameraY + shakeY));
+    ctx.translate(-camX, -camY);
 
     // 2b. Soft diagonal sunbeams / god-rays behind architecture
     this.atmosphere.drawGodRays(ctx, engine, activeBiomeId, this.time);
@@ -178,8 +210,18 @@ export class MetroidvaniaRenderer {
     // 3a. Darkened mid-ground architectural anchors (pillars, arches, chains) behind elevated platforms
     this.tileRenderer.drawPlatformAnchors(ctx, engine, activeBiomeId, this.time, (s) => this.getImg(s));
 
-    // 3b. Seamless auto-tiled organic terrain + ornate biome platforms + hand-crafted spikes
-    this.tileRenderer.drawTerrainAndProps(ctx, engine, activeBiomeId, this.time, (s) => this.getImg(s));
+    // 3b. Seamless auto-tiled organic terrain + ornate biome platforms + hand-crafted spikes (viewport-cropped blit!)
+    this.tileRenderer.drawTerrainAndProps(
+      ctx,
+      engine,
+      activeBiomeId,
+      this.time,
+      (s) => this.getImg(s),
+      camX,
+      camY,
+      viewW,
+      viewH
+    );
 
     // 4. Draw Exit Guides & Living Environmental Props (bending ferns, clay pots, braziers, lanterns)
     this.drawExitMarkers(ctx, engine, biome.accentColor);

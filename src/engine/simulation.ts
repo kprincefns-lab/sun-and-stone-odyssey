@@ -27,7 +27,12 @@ import {
   emptyInput,
   type AttackMoveDir,
   type ClashEvent,
+  type CompactEnemy,
+  type CompactPlayer,
+  type CompactProjectile,
+  type CompactSnapshot,
   type DiscoveryToast,
+  type DiscreteNetEvent,
   type DuelState,
   type EnemyState,
   type FloatingText,
@@ -94,6 +99,7 @@ export class MetroidvaniaEngine {
   public projectiles: ProjectileState[] = [];
   public drops: WorldDrop[] = [];
   public particles: Particle[] = [];
+  private particlePool: Particle[] = [];
   public slashArcs: SlashArc[] = [];
   public impactStarbursts: ImpactStarburst[] = [];
   public ringBursts: RingBurst[] = [];
@@ -111,6 +117,12 @@ export class MetroidvaniaEngine {
   public cameraX = 0;
   public cameraY = 0;
   public isGuestMode = false;
+
+  // Guest 60ms interpolation buffer & authoritative reconciliation state
+  private guestSnapBuffer: Array<{ recvMs: number; snap: CompactSnapshot }> = [];
+  private latestAuthP2: CompactPlayer | null = null;
+  private prevGuestAnim: [string, string] = ["IDLE", "IDLE"];
+  private lastProgressSig = "";
 
   private nextProjId = 1;
   private nextTextId = 1;
@@ -132,13 +144,16 @@ export class MetroidvaniaEngine {
   private saveCooldown = 0;
   private onLoreOpen?: (loreId: string) => void;
   private onArtifactOpen?: (artifactId: string) => void;
+  private onDiscreteNetEvent?: (ev: DiscreteNetEvent) => void;
 
   constructor(callbacks?: {
     onLoreOpen?: (loreId: string) => void;
     onArtifactOpen?: (artifactId: string) => void;
+    onDiscreteNetEvent?: (ev: DiscreteNetEvent) => void;
   }) {
     this.onLoreOpen = callbacks?.onLoreOpen;
     this.onArtifactOpen = callbacks?.onArtifactOpen;
+    this.onDiscreteNetEvent = callbacks?.onDiscreteNetEvent;
     this.progress = loadProgress();
     if (!WORLD_ROOMS[this.progress.currentRoomId] || this.progress.currentRoomId === DUEL_ARENA_ROOM_ID) {
       this.progress.currentRoomId = START_ROOM_ID;
@@ -292,6 +307,15 @@ export class MetroidvaniaEngine {
       const label = mode === "sparring" ? "FREE-FOR-ALL SPARRING PvP ON!" : "CO-OP MODE ENABLED";
       this.addFloatingText(this.players[0].x, this.players[0].y - 72, label, mode === "sparring" ? "#fb7185" : "#2dd4bf", 1.25);
     }
+
+    this.onDiscreteNetEvent?.({
+      kind: "MODE_CHANGE",
+      pvpMode: this.pvpMode,
+      duelState: { ...this.duelState },
+      roomId: this.roomId,
+      biome: this.getActiveBiome(),
+    });
+    this.emitProgressSync(true);
   }
 
   public rematchDuel(arenaBiome?: BiomeId) {
@@ -310,6 +334,14 @@ export class MetroidvaniaEngine {
     }
     this.resetDuelRoundPositions();
     this.addFloatingText(14 * TILE_SIZE, 6 * TILE_SIZE, "REMATCH — ROUND 1!", "#fde047", 1.45);
+    this.onDiscreteNetEvent?.({
+      kind: "MODE_CHANGE",
+      pvpMode: this.pvpMode,
+      duelState: { ...this.duelState },
+      roomId: this.roomId,
+      biome: this.getActiveBiome(),
+    });
+    this.emitProgressSync(true);
   }
 
   private resetDuelRoundPositions() {
@@ -578,8 +610,8 @@ export class MetroidvaniaEngine {
 
   public step(p1Input: PlayerInput, p2Input: PlayerInput) {
     if (this.isGuestMode) {
-      // Guest decays local visual particles, flashes, and effects while awaiting snapshots
-      this.stepVisualsOnly(FIXED_DT);
+      // Guest runs local 60 FPS client-side prediction for P2 + smooth 60ms interpolation for P1 & enemies, completely decoupled from network!
+      this.stepGuestFrame(p2Input, FIXED_DT);
       return;
     }
 
@@ -612,12 +644,23 @@ export class MetroidvaniaEngine {
           this.duelState.phase = "round_end";
           this.duelState.phaseTimer = 2.0; // Auto-start next round after 2 seconds
         }
+        if (winner) {
+          this.onDiscreteNetEvent?.({
+            kind: "DUEL_KO",
+            winner,
+            p1Score: this.duelState.p1Score,
+            p2Score: this.duelState.p2Score,
+            round: this.duelState.round,
+          });
+          this.emitProgressSync(true);
+        }
       } else if (this.duelState.phase === "round_end" && this.duelState.phaseTimer <= 0) {
         this.duelState.round++;
         this.duelState.phase = "fighting";
         this.duelState.lastRoundWinner = null;
         this.resetDuelRoundPositions();
         this.addFloatingText(14 * TILE_SIZE, 6 * TILE_SIZE, `ROUND ${this.duelState.round} — FIGHT!`, "#fde047", 1.45);
+        this.emitProgressSync(true);
       }
       return;
     }
@@ -643,6 +686,10 @@ export class MetroidvaniaEngine {
     if (this.pvpMode !== "duel") {
       this.checkRoomExits();
       this.checkBothDowned();
+    }
+
+    if (this.tick % 10 === 0) {
+      this.emitProgressSync(false);
     }
 
     if (this.tick % 20 === 0) {
@@ -684,11 +731,16 @@ export class MetroidvaniaEngine {
     if (Math.abs(this.cameraPunchX) < 0.08) this.cameraPunchX = 0;
     if (Math.abs(this.cameraPunchY) < 0.08) this.cameraPunchY = 0;
 
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const pt = this.particles[i];
+    // O(1) swap-remove + object pool recycling for particles (zero per-frame GC spikes!)
+    const pts = this.particles;
+    for (let i = pts.length - 1; i >= 0; i--) {
+      const pt = pts[i];
       pt.life -= dt;
       if (pt.life <= 0) {
-        this.particles.splice(i, 1);
+        const lastIdx = pts.length - 1;
+        if (i !== lastIdx) pts[i] = pts[lastIdx];
+        pts.pop();
+        if (this.particlePool.length < 400) this.particlePool.push(pt);
         continue;
       }
       pt.vy += pt.gravity * dt;
@@ -866,6 +918,8 @@ export class MetroidvaniaEngine {
       });
       this.addFloatingText(p.x, p.y - 58, "SHARED WEAPON!", "#fbbf24", 1.0);
       this.spawnBurst(p.x + p.facing * 24, p.y - 24, "#fbbf24", 10);
+      this.onDiscreteNetEvent?.({ kind: "WEAPON_DROP", drops: [...this.drops] });
+      this.emitProgressSync(true);
     }
 
     // Healing Gourd
@@ -2772,6 +2826,8 @@ export class MetroidvaniaEngine {
       artifactId: art.id,
     });
     this.onArtifactOpen?.(art.id);
+    this.onDiscreteNetEvent?.({ kind: "ARTIFACT_FOUND", artifactId: art.id });
+    this.emitProgressSync(true);
     this.persistNow();
   }
 
@@ -3268,38 +3324,72 @@ export class MetroidvaniaEngine {
     }
   }
 
+  private allocParticle(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    size: number,
+    color: string,
+    life: number,
+    maxLife: number,
+    gravity: number,
+    glow = false
+  ) {
+    if (this.particles.length >= 220) return;
+    const pt = this.particlePool.pop();
+    if (pt) {
+      pt.x = x;
+      pt.y = y;
+      pt.vx = vx;
+      pt.vy = vy;
+      pt.size = size;
+      pt.color = color;
+      pt.life = life;
+      pt.maxLife = maxLife;
+      pt.gravity = gravity;
+      pt.glow = glow;
+      this.particles.push(pt);
+    } else {
+      this.particles.push({ x, y, vx, vy, size, color, life, maxLife, gravity, glow });
+    }
+  }
+
   public spawnBurst(x: number, y: number, color: string, count: number) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = 70 + Math.random() * 240;
-      this.particles.push({
+      const life = 0.28 + Math.random() * 0.28;
+      this.allocParticle(
         x,
         y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 45,
-        size: 2.5 + Math.random() * 4,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd - 45,
+        2.5 + Math.random() * 4,
         color,
-        life: 0.28 + Math.random() * 0.28,
-        maxLife: 0.56,
-        gravity: 420,
-        glow: true,
-      });
+        life,
+        0.56,
+        420,
+        true
+      );
     }
   }
 
   private spawnDust(x: number, y: number, count: number) {
     for (let i = 0; i < count; i++) {
-      this.particles.push({
-        x: x + (Math.random() - 0.5) * 18,
-        y: y - 3,
-        vx: (Math.random() - 0.5) * 110,
-        vy: -20 - Math.random() * 55,
-        size: 3 + Math.random() * 3,
-        color: "#cbd5e1",
-        life: 0.25 + Math.random() * 0.18,
-        maxLife: 0.43,
-        gravity: 80,
-      });
+      const life = 0.25 + Math.random() * 0.18;
+      this.allocParticle(
+        x + (Math.random() - 0.5) * 18,
+        y - 3,
+        (Math.random() - 0.5) * 110,
+        -20 - Math.random() * 55,
+        3 + Math.random() * 3,
+        "#cbd5e1",
+        life,
+        0.43,
+        80,
+        false
+      );
     }
   }
 
@@ -3329,6 +3419,567 @@ export class MetroidvaniaEngine {
   public persistNow() {
     if (this.isGuestMode) return;
     saveProgress(this.progress);
+  }
+
+  public getProgressSyncEvent(): DiscreteNetEvent {
+    return {
+      kind: "PROGRESS_SYNC",
+      roomId: this.roomId,
+      biome: this.getActiveBiome(),
+      pvpMode: this.pvpMode,
+      duelState: { ...this.duelState },
+      openedChests: [...this.progress.openedChests],
+      brokenTiles: [...this.progress.brokenTiles],
+      collectedArtifacts: [...this.progress.collectedArtifacts],
+      discoveredLore: [...this.progress.discoveredLore],
+      unlockedRelics: [...this.progress.unlockedRelics],
+      discoveredRooms: [...this.progress.discoveredRooms],
+      defeatedBosses: [...this.progress.defeatedBosses],
+      drops: this.drops.map((d) => ({ ...d, x: Math.round(d.x), y: Math.round(d.y) })),
+      pings: this.pings.map((pg) => ({ ...pg, x: Math.round(pg.x), y: Math.round(pg.y) })),
+      gold: this.progress.gold,
+    };
+  }
+
+  public emitProgressSync(force = false) {
+    if (this.isGuestMode || !this.onDiscreteNetEvent) return;
+    const sig = `${this.roomId}|${this.pvpMode}|${this.duelState.arenaBiome}|${this.duelState.round}|${this.duelState.p1Score}-${this.duelState.p2Score}|${this.duelState.phase}|${this.progress.openedChests.length}|${this.progress.brokenTiles.length}|${this.progress.collectedArtifacts.length}|${this.progress.discoveredLore.length}|${this.progress.unlockedRelics.length}|${this.progress.discoveredRooms.length}|${this.progress.defeatedBosses.length}|${this.drops.length}|${this.pings.length}`;
+    if (!force && sig === this.lastProgressSig) return;
+    this.lastProgressSig = sig;
+    this.onDiscreteNetEvent(this.getProgressSyncEvent());
+  }
+
+  /**
+   * Ultra-compact (<1.2 KB) 20 Hz realtime snapshot:
+   * - Integer coordinates & velocities only
+   * - Active enemies strictly culled to 1.3x viewport width (~960px) around either player
+   * - Zero tile grids, particles, afterimages, cape nodes, or bone poses!
+   */
+  public getCompactSnapshot(): CompactSnapshot {
+    const packP = (p: PlayerState): CompactPlayer => {
+      const cp: CompactPlayer = {
+        id: p.id,
+        a: p.active ? 1 : 0,
+        x: Math.round(p.x),
+        y: Math.round(p.y),
+        vx: Math.round(p.vx),
+        vy: Math.round(p.vy),
+        hp: Math.round(p.hp),
+        mhp: Math.round(p.maxHp),
+        f: p.facing,
+        st: p.animState,
+        ap: Math.round(Math.max(0, Math.min(1, p.animProgress)) * 100),
+        cs: p.comboStep,
+        sl: p.isSliding ? 1 : 0,
+        sp: p.isSprinting ? 1 : 0,
+        dn: p.downed ? 1 : 0,
+        jp: p.jumpPhase,
+        ad: p.attackDir,
+        w: p.activeWeaponDisplay || p.primary.id,
+        w2: p.secondary.id,
+        g: p.gourdCharges,
+        pt: p.parryTimer > 0 ? 1 : 0,
+        ps: p.pvpStaggerTimer > 0 ? 1 : 0,
+        hf: p.hurtFlash > 0 ? 1 : 0,
+      };
+      if (p.grappleActive) {
+        cp.ga = [Math.round(p.grappleTargetX), Math.round(p.grappleTargetY)];
+      }
+      return cp;
+    };
+
+    const p1 = this.players[0];
+    const p2 = this.players[1];
+    const cullHalfW = 960; // ~1.3x mobile landscape virtual viewport width
+    const enemiesOut: CompactEnemy[] = [];
+    let boss: EnemyState | null = null;
+
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      if (e.isBoss) boss = e;
+      const nearP1 = Math.abs(e.x - p1.x) <= cullHalfW;
+      const nearP2 = p2.active && Math.abs(e.x - p2.x) <= cullHalfW;
+      if (!e.isBoss && !nearP1 && !nearP2) continue;
+      const ce: CompactEnemy = {
+        id: e.id,
+        k: e.kind,
+        x: Math.round(e.x),
+        y: Math.round(e.y),
+        vx: Math.round(e.vx),
+        vy: Math.round(e.vy),
+        hp: Math.round(e.hp),
+        mhp: Math.round(e.maxHp),
+        f: e.facing,
+        s: e.state,
+        ap: e.animPhase,
+        pp: Math.round(Math.max(0, Math.min(1, e.phaseProgress)) * 100),
+        tt: e.telegraphType,
+        bp: e.bossPhase,
+        hf: e.hurtFlash > 0 ? 1 : 0,
+      };
+      if (e.isBoss) ce.b = 1;
+      enemiesOut.push(ce);
+    }
+
+    const ds = this.duelState;
+    const snap: CompactSnapshot = {
+      t: this.tick,
+      ts: Math.round(performance.now()),
+      rm: this.roomId,
+      bi: this.getActiveBiome(),
+      pm: this.pvpMode,
+      ds: [
+        ds.round,
+        ds.p1Score,
+        ds.p2Score,
+        ds.phase,
+        ds.lastRoundWinner ?? 0,
+        ds.matchWinner ?? 0,
+        ds.arenaBiome,
+      ],
+      p: [packP(p1), packP(p2)],
+      e: enemiesOut,
+      gd: this.progress.gold,
+    };
+
+    if (this.clashEvent) {
+      snap.cl = [this.clashEvent.id, Math.round(this.clashEvent.x), Math.round(this.clashEvent.y)];
+    }
+    if (this.projectiles.length > 0) {
+      const prs: CompactProjectile[] = [];
+      for (let i = 0; i < Math.min(this.projectiles.length, 10); i++) {
+        const pr = this.projectiles[i];
+        prs.push({
+          id: pr.id,
+          o: pr.owner,
+          x: Math.round(pr.x),
+          y: Math.round(pr.y),
+          vx: Math.round(pr.vx),
+          vy: Math.round(pr.vy),
+          r: Math.round(pr.radius),
+          c: pr.color,
+        });
+      }
+      snap.pr = prs;
+    }
+    if (boss) {
+      snap.ab = [boss.bossTitle ?? "GUARDIAN", Math.round(boss.hp), Math.round(boss.maxHp)];
+    }
+
+    return snap;
+  }
+
+  public applyDiscreteEvent(ev: DiscreteNetEvent) {
+    this.isGuestMode = true;
+    if (ev.kind === "PROGRESS_SYNC") {
+      const changedRoom = this.roomId !== ev.roomId;
+      this.roomId = ev.roomId;
+      this.pvpMode = ev.pvpMode;
+      this.duelState = { ...ev.duelState };
+      this.progress.openedChests = ev.openedChests;
+      this.progress.brokenTiles = ev.brokenTiles;
+      this.progress.collectedArtifacts = ev.collectedArtifacts;
+      this.progress.discoveredLore = ev.discoveredLore;
+      this.progress.unlockedRelics = ev.unlockedRelics;
+      this.progress.discoveredRooms = ev.discoveredRooms;
+      this.progress.defeatedBosses = ev.defeatedBosses;
+      this.drops = ev.drops;
+      this.pings = ev.pings;
+      this.progress.gold = ev.gold;
+      if (changedRoom) {
+        this.roomTransitionFlash = 0.22;
+        soundEngine.setBiomeAudio(ev.biome, ev.pvpMode === "duel" ? "boss" : "explore");
+      }
+    } else if (ev.kind === "DUEL_KO") {
+      this.duelState.p1Score = ev.p1Score;
+      this.duelState.p2Score = ev.p2Score;
+      this.duelState.round = ev.round;
+      this.duelState.lastRoundWinner = ev.winner;
+      soundEngine.playSfx("boss_shatter", 0.8);
+    } else if (ev.kind === "ARTIFACT_FOUND") {
+      if (!this.progress.collectedArtifacts.includes(ev.artifactId)) {
+        this.progress.collectedArtifacts.push(ev.artifactId);
+        soundEngine.playSfx("artifact", 0.8);
+      }
+    } else if (ev.kind === "WEAPON_DROP") {
+      this.drops = ev.drops;
+    } else if (ev.kind === "MODE_CHANGE") {
+      this.pvpMode = ev.pvpMode;
+      this.duelState = { ...ev.duelState };
+      this.roomId = ev.roomId;
+      this.roomTransitionFlash = 0.22;
+      soundEngine.setBiomeAudio(ev.biome, ev.pvpMode === "duel" ? "boss" : "explore");
+    }
+  }
+
+  public applyCompactSnapshot(snap: CompactSnapshot) {
+    this.isGuestMode = true;
+    const nowMs = performance.now();
+    const changedRoom = this.roomId !== snap.rm;
+    this.tick = snap.t;
+    this.roomId = snap.rm;
+    this.pvpMode = snap.pm;
+    this.progress.gold = snap.gd;
+
+    // Unpack compact duelState tuple
+    const [round, p1Score, p2Score, phase, lastW, matchW, arenaBiome] = snap.ds;
+    this.duelState.round = round;
+    this.duelState.p1Score = p1Score;
+    this.duelState.p2Score = p2Score;
+    this.duelState.phase = phase;
+    this.duelState.lastRoundWinner = lastW === 0 ? null : lastW;
+    this.duelState.matchWinner = matchW === 0 ? null : matchW;
+    this.duelState.arenaBiome = arenaBiome;
+
+    // Mirror Blade-on-Blade Clash VFX & SFX cleanly on Guest phone!
+    if (snap.cl) {
+      const [cid, cx, cy] = snap.cl;
+      this.clashEvent = { id: cid, x: cx, y: cy, timer: 0.45 };
+      if (cid !== this.lastGuestClashId) {
+        this.lastGuestClashId = cid;
+        this.spawnBladeClashVfx(cx, cy);
+        soundEngine.playSfx("parry", 0.85);
+      }
+    } else {
+      this.clashEvent = null;
+    }
+
+    if (changedRoom) {
+      this.guestSnapBuffer.length = 0;
+      this.roomTransitionFlash = 0.22;
+      soundEngine.setBiomeAudio(snap.bi, snap.pm === "duel" || !!snap.ab ? "boss" : "explore");
+    } else if (snap.t % 20 === 0) {
+      this.updateDynamicBiomeAudio();
+    }
+
+    // Store snapshot in lightweight 60ms interpolation buffer (max 4 entries, zero bloat)
+    this.guestSnapBuffer.push({ recvMs: nowMs, snap });
+    if (this.guestSnapBuffer.length > 4) {
+      this.guestSnapBuffer.shift();
+    }
+
+    // Save authoritative P2 for smooth reconciliation in 60 FPS client-side prediction
+    this.latestAuthP2 = snap.p[1];
+
+    // Sync non-positional authoritative player stats & trigger local slash VFX on attack transitions!
+    for (let i = 0; i < 2; i++) {
+      const cp = snap.p[i];
+      const pl = this.players[i];
+      pl.active = cp.a === 1;
+      pl.hp = cp.hp;
+      pl.maxHp = cp.mhp;
+      pl.downed = cp.dn === 1;
+      pl.gourdCharges = cp.g;
+      pl.parryTimer = cp.pt === 1 ? 0.16 : 0;
+      pl.pvpStaggerTimer = cp.ps === 1 ? 0.45 : 0;
+      pl.hurtFlash = cp.hf === 1 ? 0.16 : 0;
+      pl.activeWeaponDisplay = cp.w;
+      if (WEAPONS[cp.w]?.slot === "primary") pl.primary.id = cp.w;
+      if (WEAPONS[cp.w2]) pl.secondary.id = cp.w2;
+      if (cp.ga) {
+        pl.grappleActive = true;
+        pl.grappleTargetX = cp.ga[0];
+        pl.grappleTargetY = cp.ga[1];
+      } else {
+        pl.grappleActive = false;
+      }
+
+      // Snap position cleanly on room change or first join
+      if (changedRoom || !pl.active || Math.hypot(cp.x - pl.x, cp.y - pl.y) > 220) {
+        pl.x = cp.x;
+        pl.y = cp.y;
+        pl.vx = cp.vx;
+        pl.vy = cp.vy;
+      }
+
+      // Update remote P1 animation state directly (P2 updates locally during prediction + reconciles)
+      if (i === 0 || pl.downed || pl.pvpStaggerTimer > 0) {
+        pl.facing = cp.f;
+        pl.animState = cp.st;
+        pl.animProgress = cp.ap / 100;
+        pl.comboStep = cp.cs;
+        pl.isSliding = cp.sl === 1;
+        pl.isSprinting = cp.sp === 1;
+        pl.jumpPhase = cp.jp;
+        pl.attackDir = cp.ad;
+      } else {
+        // Authoritative combat combo/attack state sync for P2
+        pl.comboStep = cp.cs;
+        pl.attackDir = cp.ad;
+        if (
+          cp.st.startsWith("COMBO_") ||
+          cp.st === "SLIDE_UPPERCUT" ||
+          cp.st === "UP_SLASH" ||
+          cp.st === "DASH_LUNGE" ||
+          cp.st === "AERIAL_POGO" ||
+          cp.st === "AERIAL_SLASH" ||
+          cp.st === "PARRY_STANCE"
+        ) {
+          pl.animState = cp.st;
+          pl.animProgress = cp.ap / 100;
+        }
+      }
+
+      // Spawn local-only 60 FPS multi-layer slash VFX on Guest whenever a hero starts a swing!
+      const prevSt = this.prevGuestAnim[i];
+      if (
+        cp.st !== prevSt &&
+        (cp.st.startsWith("COMBO_") ||
+          cp.st === "SLIDE_UPPERCUT" ||
+          cp.st === "UP_SLASH" ||
+          cp.st === "DASH_LUNGE" ||
+          cp.st === "AERIAL_POGO" ||
+          cp.st === "AERIAL_SLASH")
+      ) {
+        const w = WEAPONS[pl.primary.id] ?? WEAPONS.macuahuitl;
+        const isFinisher = cp.st === "COMBO_3";
+        this.slashArcs.push({
+          x: pl.x,
+          y: pl.y - 28,
+          facing: cp.f,
+          dir: cp.ad === "down" ? "down" : cp.ad === "up" || cp.ad === "slide_uppercut" ? "up" : "front",
+          attackDir: cp.ad,
+          radius: w.range * (isFinisher ? 1.38 : 1.0),
+          color: isFinisher ? "#FF8C1A" : w.arcColor,
+          glowColor: isFinisher ? "#FFF8E7" : w.glowColor,
+          timer: isFinisher ? 0.26 : 0.2,
+          maxTimer: isFinisher ? 0.26 : 0.2,
+          comboStep: cp.cs,
+          weaponId: w.id,
+          weaponStyle: cp.ad === "dash_lunge" ? "thrust" : getWeaponAnimStyle(w.id),
+          isPogo: cp.ad === "down",
+          isEnemy: false,
+        });
+      }
+      this.prevGuestAnim[i] = cp.st;
+    }
+
+    // Reconcile active enemy list in-place (preserving smooth interpolated coordinates!)
+    const incomingIds = new Set<string>();
+    const existingById = new Map<string, EnemyState>();
+    for (const ex of this.enemies) existingById.set(ex.id, ex);
+
+    const nextEnemies: EnemyState[] = [];
+    for (const ce of snap.e) {
+      incomingIds.add(ce.id);
+      const ex = existingById.get(ce.id);
+      if (ex) {
+        ex.hp = ce.hp;
+        ex.maxHp = ce.mhp;
+        ex.facing = ce.f;
+        ex.state = ce.s;
+        ex.animPhase = ce.ap;
+        ex.phaseProgress = ce.pp / 100;
+        ex.telegraphType = ce.tt;
+        ex.bossPhase = ce.bp;
+        ex.hurtFlash = ce.hf === 1 ? 0.14 : 0;
+        ex.vx = ce.vx;
+        ex.vy = ce.vy;
+        ex.dead = false;
+        if (changedRoom || Math.hypot(ce.x - ex.x, ce.y - ex.y) > 220) {
+          ex.x = ce.x;
+          ex.y = ce.y;
+        }
+        nextEnemies.push(ex);
+      } else {
+        const created = this.createEnemy(
+          ce.id,
+          ce.k,
+          ce.x,
+          ce.y,
+          ce.b === 1,
+          ce.b === 1 && snap.ab ? snap.ab[0] : undefined
+        );
+        created.hp = ce.hp;
+        created.maxHp = ce.mhp;
+        created.facing = ce.f;
+        created.state = ce.s;
+        created.animPhase = ce.ap;
+        created.phaseProgress = ce.pp / 100;
+        created.telegraphType = ce.tt;
+        created.bossPhase = ce.bp;
+        created.vx = ce.vx;
+        created.vy = ce.vy;
+        nextEnemies.push(created);
+      }
+    }
+    this.enemies = nextEnemies;
+
+    // Reconcile compact projectiles
+    const nextProjs: ProjectileState[] = [];
+    if (snap.pr) {
+      for (const cp of snap.pr) {
+        nextProjs.push({
+          id: cp.id,
+          owner: cp.o,
+          x: cp.x,
+          y: cp.y,
+          vx: cp.vx,
+          vy: cp.vy,
+          radius: cp.r,
+          damage: 0,
+          affix: "solar",
+          color: cp.c,
+          life: 0.4,
+          maxLife: 0.4,
+          pierce: false,
+          boomerang: false,
+          ricochet: false,
+          originX: cp.x,
+          originY: cp.y,
+          hitIds: [],
+          bounces: 0,
+        });
+      }
+    }
+    this.projectiles = nextProjs;
+  }
+
+  /**
+   * Decoupled 60 FPS Guest Frame:
+   * - Immediately runs local client-side movement/jump/slide prediction on Player 2 (zero input lag!)
+   * - Gently reconciles P2 toward authoritative Host state
+   * - Smoothly interpolates remote Player 1 & active enemies at alpha=0.25 using a 60ms buffer!
+   */
+  private stepGuestFrame(localP2Inp: PlayerInput, dt: number) {
+    this.stepVisualsOnly(dt);
+
+    // 1. Local 60 FPS Client-Side Prediction for Player 2 (Guest's own hero!)
+    const p2 = this.players[1];
+    if (p2.active && !p2.downed && p2.pvpStaggerTimer <= 0 && this.duelState.phase === "fighting") {
+      if (p2.coyoteTimer > 0) p2.coyoteTimer = Math.max(0, p2.coyoteTimer - dt);
+      if (p2.slideTimer > 0) p2.slideTimer = Math.max(0, p2.slideTimer - dt);
+      if (p2.dashTimer > 0) p2.dashTimer = Math.max(0, p2.dashTimer - dt);
+
+      const absMove = Math.abs(localP2Inp.moveX);
+      if (absMove > 0.15 && !p2.isSliding && p2.dashTimer <= 0) {
+        p2.facing = localP2Inp.moveX > 0 ? 1 : -1;
+      }
+
+      if ((localP2Inp.slidePressed || (localP2Inp.dashPressed && localP2Inp.moveY > 0.45 && p2.onGround)) && p2.onGround && !p2.isSliding) {
+        p2.isSliding = true;
+        p2.slideTimer = SLIDE_DURATION;
+        p2.vx = p2.facing * SLIDE_SPEED;
+      } else if (localP2Inp.dashPressed && p2.dashTimer <= 0 && !p2.isSliding) {
+        p2.dashTimer = 0.14;
+        p2.vx = p2.facing * 640;
+        p2.vy = 0;
+      }
+
+      if (p2.isSliding) {
+        if (localP2Inp.jumpPressed && this.hasStandingHeadroom(p2)) {
+          p2.isSliding = false;
+          p2.slideTimer = 0;
+          p2.vx = p2.facing * Math.round(SPRINT_SPEED * 1.25);
+          p2.vy = Math.round(JUMP_VEL * 0.88);
+          p2.onGround = false;
+        } else {
+          p2.vx = p2.facing * SLIDE_SPEED * 0.85;
+          p2.vy = Math.min(MAX_FALL, p2.vy + GRAVITY * dt);
+          if (p2.slideTimer <= 0 && this.hasStandingHeadroom(p2)) {
+            p2.isSliding = false;
+          }
+        }
+      } else if (p2.dashTimer > 0) {
+        p2.vy = 0;
+      } else {
+        const wantsSprint = absMove >= 0.72 || (!!localP2Inp.sprintHeld && absMove > 0.15);
+        const targetVx = absMove > 0.15 ? Math.sign(localP2Inp.moveX) * (wantsSprint ? SPRINT_SPEED : WALK_SPEED) : 0;
+        const accel = p2.onGround ? 2700 : 1880;
+        if (p2.vx < targetVx) p2.vx = Math.min(targetVx, p2.vx + accel * dt);
+        else if (p2.vx > targetVx) p2.vx = Math.max(targetVx, p2.vx - accel * dt);
+        p2.isSprinting = wantsSprint && Math.abs(p2.vx) >= WALK_SPEED * 1.06;
+
+        p2.vy = Math.min(MAX_FALL, p2.vy + GRAVITY * dt);
+        if (localP2Inp.jumpPressed && (p2.onGround || p2.coyoteTimer > 0)) {
+          p2.vy = JUMP_VEL;
+          p2.onGround = false;
+          p2.coyoteTimer = 0;
+        }
+      }
+
+      this.moveAndCollidePlayer(p2, dt);
+      if (p2.onGround) p2.coyoteTimer = COYOTE_TIME;
+
+      // Update predicted locomotion anim when not overridden by an authoritative combat swing
+      const inAuthAttack =
+        p2.animState.startsWith("COMBO_") ||
+        p2.animState === "SLIDE_UPPERCUT" ||
+        p2.animState === "UP_SLASH" ||
+        p2.animState === "DASH_LUNGE" ||
+        p2.animState === "AERIAL_POGO" ||
+        p2.animState === "AERIAL_SLASH";
+      if (!inAuthAttack) {
+        if (p2.isSliding) p2.animState = "SLIDE";
+        else if (p2.dashTimer > 0) p2.animState = "DASH";
+        else if (!p2.onGround) p2.animState = p2.vy < -120 ? "JUMP_LAUNCH" : Math.abs(p2.vy) < 120 ? "JUMP_APEX" : "FALL_FAST";
+        else if (Math.abs(p2.vx) > 35) p2.animState = p2.isSprinting ? "SPRINT" : "WALK";
+        else p2.animState = "IDLE";
+      }
+
+      // Smooth reconciliation toward authoritative Host P2 (alpha = 0.22 if small error, snap if large desync)
+      const auth2 = this.latestAuthP2;
+      if (auth2 && auth2.a === 1) {
+        const err = Math.hypot(auth2.x - p2.x, auth2.y - p2.y);
+        if (err > 95) {
+          p2.x = auth2.x;
+          p2.y = auth2.y;
+          p2.vx = auth2.vx;
+          p2.vy = auth2.vy;
+        } else if (err > 2) {
+          p2.x += (auth2.x - p2.x) * 0.22;
+          p2.y += (auth2.y - p2.y) * 0.22;
+        }
+      }
+    }
+
+    // 2. Smooth 60ms-Buffered Interpolation (alpha = 0.25) for Remote Player 1 & Active Enemies
+    if (this.guestSnapBuffer.length > 0) {
+      const renderTime = performance.now() - 60; // 60ms interpolation buffer
+      let chosen = this.guestSnapBuffer[this.guestSnapBuffer.length - 1];
+      for (let i = this.guestSnapBuffer.length - 1; i >= 0; i--) {
+        if (this.guestSnapBuffer[i].recvMs <= renderTime) {
+          chosen = this.guestSnapBuffer[i];
+          break;
+        }
+      }
+      const snap = chosen.snap;
+      const p1 = this.players[0];
+      const targetP1 = snap.p[0];
+      if (p1.active && targetP1.a === 1) {
+        const err = Math.hypot(targetP1.x - p1.x, targetP1.y - p1.y);
+        if (err > 180) {
+          p1.x = targetP1.x;
+          p1.y = targetP1.y;
+        } else {
+          p1.x += (targetP1.x - p1.x) * 0.25;
+          p1.y += (targetP1.y - p1.y) * 0.25;
+        }
+        p1.vx = targetP1.vx;
+        p1.vy = targetP1.vy;
+      }
+
+      // Smoothly interpolate active enemies at alpha = 0.25
+      for (const ce of snap.e) {
+        const en = this.enemies.find((x) => x.id === ce.id);
+        if (!en) continue;
+        en.animTime += dt;
+        const err = Math.hypot(ce.x - en.x, ce.y - en.y);
+        if (err > 180) {
+          en.x = ce.x;
+          en.y = ce.y;
+        } else {
+          en.x += (ce.x - en.x) * 0.25;
+          en.y += (ce.y - en.y) * 0.25;
+        }
+      }
+    }
+
+    // Extrapolate local projectiles smoothly between 20 Hz snapshots
+    for (const pr of this.projectiles) {
+      pr.x += pr.vx * dt;
+      pr.y += pr.vy * dt;
+    }
   }
 
   public getSnapshot(): WorldSnapshot {
@@ -3365,7 +4016,6 @@ export class MetroidvaniaEngine {
     if (snap.pvpMode) this.pvpMode = snap.pvpMode;
     if (snap.duelState) this.duelState = { ...snap.duelState };
 
-    // Mirror Blade-on-Blade Clash VFX & SFX cleanly on Guest phone!
     if (snap.clashEvent) {
       this.clashEvent = { ...snap.clashEvent };
       if (snap.clashEvent.id !== this.lastGuestClashId) {
@@ -3384,13 +4034,12 @@ export class MetroidvaniaEngine {
       this.updateDynamicBiomeAudio();
     }
 
-    // Smoothly blend positions on guest for responsive 60fps display
     for (let i = 0; i < 2; i++) {
       const target = snap.players[i];
       const local = this.players[i];
       if (!changedRoom && local.active && target.active && Math.hypot(target.x - local.x, target.y - local.y) < 180) {
-        const lerpX = local.x + (target.x - local.x) * 0.55;
-        const lerpY = local.y + (target.y - local.y) * 0.55;
+        const lerpX = local.x + (target.x - local.x) * 0.25;
+        const lerpY = local.y + (target.y - local.y) * 0.25;
         this.players[i] = { ...target, x: lerpX, y: lerpY, afterimages: local.afterimages };
       } else {
         this.players[i] = { ...target };

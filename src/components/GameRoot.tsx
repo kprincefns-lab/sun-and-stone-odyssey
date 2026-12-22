@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   BookOpen,
   Compass,
   Maximize2,
@@ -26,6 +27,7 @@ import {
   emptyInput,
   type DiscoveryToast,
   type DuelState,
+  type NetTelemetry,
   type PingKind,
   type PlayerInput,
   type PvpMode,
@@ -74,6 +76,7 @@ declare global {
       renderer: MetroidvaniaRenderer;
       coop: CoopManager;
       soundManager: typeof soundEngine;
+      getNetMetrics: () => NetTelemetry & { hudRenders: number; canvasDpr: number };
       getState: () => {
         roomId: string;
         coopRole: string;
@@ -125,6 +128,12 @@ export function GameRoot() {
   const guestInputRef = useRef<PlayerInput>(emptyInput());
   const guestDiscreteQueueRef = useRef<PlayerInput[]>([]);
   const seqRef = useRef(1);
+  const fpsRef = useRef(60);
+  const minFpsRef = useRef(60);
+  const hudSigRef = useRef("");
+  const hudRenderCountRef = useRef(0);
+  const canvasDprRef = useRef(1);
+  const telemetryTextRef = useRef<HTMLSpanElement | null>(null);
 
   const touchInputRef = useRef<TouchInputRef>({
     moveX: 0,
@@ -142,6 +151,7 @@ export function GameRoot() {
   });
 
   const [started, setStarted] = useState(false);
+  const [telemetryExpanded, setTelemetryExpanded] = useState(true);
   const [audioSettings, setAudioSettings] = useState(() => soundEngine.getSettings());
   const [audioOpen, setAudioOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
@@ -262,7 +272,7 @@ export function GameRoot() {
     };
   }, [started]);
 
-  // Initialize Engine, Renderer, Co-op Manager, and 60 FPS Fixed-Timestep Loop
+  // Initialize Engine, Renderer, Dual-Channel Co-op Manager, and 60 FPS Fixed-Timestep Loop
   useEffect(() => {
     const engine = new MetroidvaniaEngine({
       onLoreOpen: (loreId) => {
@@ -271,12 +281,22 @@ export function GameRoot() {
       onArtifactOpen: (artifactId) => {
         setCodexHighlight(artifactId);
       },
+      onDiscreteNetEvent: (ev) => {
+        coopRef.current?.sendDiscreteEvent(ev);
+      },
     });
     const renderer = new MetroidvaniaRenderer();
     const coop = new CoopManager({
       onStatus: (st) => setCoopStatus(st),
+      // HARD RULE: Incoming network packets write straight into mutable refs — ZERO React setState!
       onGuestInput: (inp) => {
-        guestInputRef.current = { ...inp };
+        const g = guestInputRef.current;
+        g.seq = inp.seq;
+        g.moveX = inp.moveX;
+        g.moveY = inp.moveY;
+        g.sprintHeld = inp.sprintHeld;
+        g.jumpHeld = inp.jumpHeld;
+        g.interactHeld = inp.interactHeld;
         if (
           inp.jumpPressed ||
           inp.dashPressed ||
@@ -291,15 +311,25 @@ export function GameRoot() {
           inp.warpPressed ||
           inp.ping
         ) {
-          guestDiscreteQueueRef.current.push({ ...inp });
+          if (guestDiscreteQueueRef.current.length < 16) {
+            guestDiscreteQueueRef.current.push(inp);
+          }
         }
       },
-      onSnapshot: (snap) => {
-        engine.applySnapshot(snap);
+      onCompactSnapshot: (snap) => {
+        engine.applyCompactSnapshot(snap);
+      },
+      onDiscreteEvent: (ev) => {
+        engine.applyDiscreteEvent(ev);
       },
       onPeerConnectChange: (connected) => {
         if (coop.role === "host") {
           engine.setPlayer2Active(connected);
+          if (connected) {
+            // Immediately hydrate Guest with full progress & initial compact snapshot
+            coop.sendDiscreteEvent(engine.getProgressSyncEvent());
+            coop.sendCompactSnapshot(engine.getCompactSnapshot());
+          }
         }
       },
     });
@@ -314,6 +344,11 @@ export function GameRoot() {
       renderer,
       coop,
       soundManager: soundEngine,
+      getNetMetrics: () => ({
+        ...coop.getTelemetry(fpsRef.current, minFpsRef.current),
+        hudRenders: hudRenderCountRef.current,
+        canvasDpr: canvasDprRef.current,
+      }),
       getState: () => ({
         roomId: engine.roomId,
         coopRole: coop.role,
@@ -450,7 +485,34 @@ export function GameRoot() {
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
 
-    // Build per-tick local input from Touch + Keyboard + Gamepad
+    // Pre-allocated mutable input buffers (zero per-frame heap allocation / GC churn)
+    const localInpBuf: PlayerInput = emptyInput();
+    const p1HoldBuf: PlayerInput = emptyInput();
+    const p2HoldBuf: PlayerInput = emptyInput();
+    const emptyInpBuf: PlayerInput = emptyInput();
+
+    const copyHoldsOnly = (src: PlayerInput, dst: PlayerInput) => {
+      dst.seq = src.seq;
+      dst.moveX = src.moveX;
+      dst.moveY = src.moveY;
+      dst.sprintHeld = src.sprintHeld;
+      dst.jumpHeld = src.jumpHeld;
+      dst.interactHeld = src.interactHeld;
+      dst.jumpPressed = false;
+      dst.dashPressed = false;
+      dst.slidePressed = false;
+      dst.parryPressed = false;
+      dst.atk1Pressed = false;
+      dst.atk2Pressed = false;
+      dst.grapplePressed = false;
+      dst.interactPressed = false;
+      dst.healPressed = false;
+      dst.dropPressed = false;
+      dst.warpPressed = false;
+      dst.ping = null;
+    };
+
+    // Build per-tick local input into pre-allocated buffer (zero allocations)
     const readLocalInput = (): PlayerInput => {
       const k = keysRef.current;
       const kp = keyPulseRef.current;
@@ -483,26 +545,24 @@ export function GameRoot() {
       const sprintHeld =
         !!(k.ShiftLeft || k.ShiftRight) || doubleTapSprinting || Math.abs(moveX) >= 0.72;
 
-      const inp: PlayerInput = {
-        seq: seqRef.current++,
-        moveX,
-        moveY,
-        sprintHeld,
-        jumpHeld: t.jumpHeld || !!(k.Space || k.KeyW || k.ArrowUp || k.KeyZ) || gpJump,
-        jumpPressed: t.jumpPressed || !!kp.jumpPressed,
-        dashPressed: t.dashPressed || !!kp.dashPressed || gpDash,
-        slidePressed: !!t.slidePressed || !!kp.slidePressed,
-        parryPressed: !!kp.parryPressed,
-        atk1Pressed: t.atk1Pressed || !!kp.atk1Pressed || gpAtk1,
-        atk2Pressed: t.atk2Pressed || !!kp.atk2Pressed || gpAtk2,
-        grapplePressed: t.grapplePressed || !!kp.grapplePressed,
-        interactHeld: t.interactHeld || !!(k.KeyE || k.KeyF) || gpInteract,
-        interactPressed: t.interactPressed || !!kp.interactPressed,
-        healPressed: t.healPressed || !!kp.healPressed,
-        dropPressed: !!kp.dropPressed,
-        warpPressed: !!kp.warpPressed,
-        ping: pendingPingRef.current,
-      };
+      localInpBuf.seq = seqRef.current++;
+      localInpBuf.moveX = moveX;
+      localInpBuf.moveY = moveY;
+      localInpBuf.sprintHeld = sprintHeld;
+      localInpBuf.jumpHeld = t.jumpHeld || !!(k.Space || k.KeyW || k.ArrowUp || k.KeyZ) || gpJump;
+      localInpBuf.jumpPressed = t.jumpPressed || !!kp.jumpPressed;
+      localInpBuf.dashPressed = t.dashPressed || !!kp.dashPressed || gpDash;
+      localInpBuf.slidePressed = !!t.slidePressed || !!kp.slidePressed;
+      localInpBuf.parryPressed = !!kp.parryPressed;
+      localInpBuf.atk1Pressed = t.atk1Pressed || !!kp.atk1Pressed || gpAtk1;
+      localInpBuf.atk2Pressed = t.atk2Pressed || !!kp.atk2Pressed || gpAtk2;
+      localInpBuf.grapplePressed = t.grapplePressed || !!kp.grapplePressed;
+      localInpBuf.interactHeld = t.interactHeld || !!(k.KeyE || k.KeyF) || gpInteract;
+      localInpBuf.interactPressed = t.interactPressed || !!kp.interactPressed;
+      localInpBuf.healPressed = t.healPressed || !!kp.healPressed;
+      localInpBuf.dropPressed = !!kp.dropPressed;
+      localInpBuf.warpPressed = !!kp.warpPressed;
+      localInpBuf.ping = pendingPingRef.current;
 
       // Clear one-shot pulses
       t.jumpPressed = false;
@@ -513,29 +573,58 @@ export function GameRoot() {
       t.grapplePressed = false;
       t.interactPressed = false;
       t.healPressed = false;
-      keyPulseRef.current = {};
+      kp.jumpPressed = false;
+      kp.dashPressed = false;
+      kp.slidePressed = false;
+      kp.parryPressed = false;
+      kp.atk1Pressed = false;
+      kp.atk2Pressed = false;
+      kp.grapplePressed = false;
+      kp.interactPressed = false;
+      kp.healPressed = false;
+      kp.dropPressed = false;
+      kp.warpPressed = false;
       pendingPingRef.current = null;
-      return inp;
+      return localInpBuf;
     };
 
-    // Main 60 FPS fixed-timestep rAF loop
+    // Main 60 FPS fixed-timestep rAF loop (strictly decoupled from WebRTC network timing!)
     let rafId = 0;
-    let lastTime = performance.now();
+    const bootTime = performance.now();
+    let lastTime = bootTime;
     let accum = 0;
     let netAccum = 0;
     let hudAccum = 0;
+    let fpsWindowStart = bootTime;
+    let fpsFrames = 0;
 
     const frame = (now: number) => {
-      const frameDt = Math.min(0.05, (now - lastTime) / 1000);
+      // Decoupled simulation dt clamped strictly to <= 0.05s
+      const frameDt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
       lastTime = now;
       accum += frameDt;
       netAccum += frameDt;
       hudAccum += frameDt;
 
+      // Rolling 1-second FPS telemetry (minFps tracked after 1.5s startup warmup)
+      fpsFrames++;
+      const fpsElapsed = now - fpsWindowStart;
+      if (fpsElapsed >= 1000) {
+        const measuredFps = Math.min(120, Math.round((fpsFrames * 1000) / fpsElapsed));
+        fpsRef.current = measuredFps;
+        if (now - bootTime > 1500) {
+          minFpsRef.current = Math.min(minFpsRef.current, measuredFps);
+        } else {
+          minFpsRef.current = measuredFps;
+        }
+        fpsFrames = 0;
+        fpsWindowStart = now;
+      }
+
       const localInp = readLocalInput();
 
       if (coop.role === "guest") {
-        // Guest sends inputs at ~28Hz (and immediately on discrete actions)
+        // Guest -> Host inputs strictly throttled to 30 Hz (every 33.3ms); discrete button presses go immediately on reliable evConn
         const hasDiscrete =
           localInp.jumpPressed ||
           localInp.dashPressed ||
@@ -549,13 +638,21 @@ export function GameRoot() {
           localInp.dropPressed ||
           localInp.warpPressed ||
           localInp.ping !== null;
-        if (hasDiscrete || netAccum >= 0.036) {
+        if (hasDiscrete || netAccum >= 0.0333) {
           netAccum = 0;
           coop.sendInput(localInp);
         }
+        // Guest local 60 FPS client-side prediction for P2 + 60ms-buffered interpolation for P1 & enemies!
+        let steppedOnce = false;
         while (accum >= FIXED_DT) {
           accum -= FIXED_DT;
-          engine.step(emptyInput(), emptyInput());
+          if (!steppedOnce) {
+            engine.step(emptyInpBuf, localInp);
+            steppedOnce = true;
+          } else {
+            copyHoldsOnly(localInp, p2HoldBuf);
+            engine.step(emptyInpBuf, p2HoldBuf);
+          }
         }
       } else {
         // Solo or Authoritative Host
@@ -563,54 +660,39 @@ export function GameRoot() {
         while (accum >= FIXED_DT) {
           accum -= FIXED_DT;
           if (pausedRef.current) continue;
-          const p1Inp = steppedOnce
-            ? {
-                ...localInp,
-                jumpPressed: false,
-                dashPressed: false,
-                slidePressed: false,
-                parryPressed: false,
-                atk1Pressed: false,
-                atk2Pressed: false,
-                grapplePressed: false,
-                interactPressed: false,
-                healPressed: false,
-                dropPressed: false,
-                warpPressed: false,
-                ping: null,
-              }
-            : localInp;
-          steppedOnce = true;
+          let p1Inp: PlayerInput;
+          if (!steppedOnce) {
+            p1Inp = localInp;
+            steppedOnce = true;
+          } else {
+            copyHoldsOnly(localInp, p1HoldBuf);
+            p1Inp = p1HoldBuf;
+          }
 
           const queuedP2 = guestDiscreteQueueRef.current.shift();
-          const p2Inp = queuedP2 ?? {
-            ...guestInputRef.current,
-            jumpPressed: false,
-            dashPressed: false,
-            slidePressed: false,
-            parryPressed: false,
-            atk1Pressed: false,
-            atk2Pressed: false,
-            grapplePressed: false,
-            interactPressed: false,
-            healPressed: false,
-            dropPressed: false,
-            warpPressed: false,
-            ping: null,
-          };
+          let p2Inp: PlayerInput;
+          if (queuedP2) {
+            p2Inp = queuedP2;
+          } else {
+            copyHoldsOnly(guestInputRef.current, p2HoldBuf);
+            p2Inp = p2HoldBuf;
+          }
           engine.step(p1Inp, p2Inp);
         }
 
-        if (coop.role === "host" && netAccum >= 0.036) {
+        // Host -> Guest compact snapshots strictly throttled to 20 Hz (every 50ms)
+        if (coop.role === "host" && netAccum >= 0.05) {
           netAccum = 0;
-          coop.sendSnapshot(engine.getSnapshot());
+          coop.sendCompactSnapshot(engine.getCompactSnapshot());
         }
       }
 
-      // Render Canvas at Retina DPR
+      // Render Canvas (Cap DPR to 1.5x during 2P sessions + opaque alpha:false backing store)
       const canvas = canvasRef.current;
       if (canvas) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const is2PSession = coop.connected || coop.role !== "solo" || engine.players[1].active;
+        const dpr = Math.min(window.devicePixelRatio || 1, is2PSession ? 1.5 : 2);
+        canvasDprRef.current = dpr;
         const cssW = canvas.clientWidth || window.innerWidth;
         const cssH = canvas.clientHeight || window.innerHeight;
         const targetW = Math.floor(cssW * dpr);
@@ -619,7 +701,7 @@ export function GameRoot() {
           canvas.width = targetW;
           canvas.height = targetH;
         }
-        const ctx = canvas.getContext("2d");
+        const ctx = canvas.getContext("2d", { alpha: false });
         if (ctx) {
           ctx.save();
           ctx.scale(dpr, dpr);
@@ -628,46 +710,62 @@ export function GameRoot() {
         }
       }
 
-      // Sync React HUD at ~12 Hz to keep frame times flat
-      if (hudAccum >= 0.085) {
+      // Sync React HUD at max 5 Hz (every 200ms) AND ONLY when a discrete HUD value actually changes!
+      if (hudAccum >= 0.2) {
         hudAccum = 0;
+
+        // Direct DOM update for the live netcode telemetry pill (ZERO React re-renders!)
+        const telEl = telemetryTextRef.current;
+        if (telEl) {
+          const tel = coop.getTelemetry(fpsRef.current, minFpsRef.current);
+          telEl.textContent = `${tel.fps} FPS | ${tel.pingMs} ms | ${tel.kbps.toFixed(1)} KB/s`;
+        }
+
         const room = engine.getRoom();
-        const biome = BIOMES[engine.getActiveBiome()];
         const p1 = engine.players[0];
         const p2 = engine.players[1];
         const boss = engine.enemies.find((e) => e.isBoss && !e.dead);
-        setHud({
-          roomId: room.id,
-          roomName: room.name,
-          biomeName: biome.name,
-          pvpMode: engine.pvpMode,
-          duelState: { ...engine.duelState },
-          p1Hp: p1.hp,
-          p1MaxHp: p1.maxHp,
-          p1Gourds: p1.gourdCharges,
-          p1Primary: p1.primary.id,
-          p1Secondary: p1.secondary.id,
-          p1PrimaryRarity: p1.primary.rarity,
-          p1InteractHint: p1.interactHint,
-          p2Active: p2.active,
-          p2Hp: p2.hp,
-          p2MaxHp: p2.maxHp,
-          p2Downed: p2.downed,
-          p2Primary: p2.primary.id,
-          p2Secondary: p2.secondary.id,
-          p2InteractHint: p2.interactHint,
-          activeBoss: boss
-            ? { title: boss.bossTitle ?? "GUARDIAN", hp: boss.hp, maxHp: boss.maxHp }
-            : null,
-          discoveredRooms: [...engine.progress.discoveredRooms],
-          collectedArtifacts: [...engine.progress.collectedArtifacts],
-          equippedArtifacts: [...engine.progress.equippedArtifacts],
-          discoveredLore: [...engine.progress.discoveredLore],
-          unlockedRelics: [...engine.progress.unlockedRelics],
-          defeatedBosses: [...engine.progress.defeatedBosses],
-          gold: engine.progress.gold,
-          toasts: [...engine.toasts],
-        });
+        const ds = engine.duelState;
+        const toastSig = engine.toasts.length > 0 ? engine.toasts.map((t) => t.id).join(",") : "";
+        const nextSig = `${room.id}|${engine.pvpMode}|${ds.round}|${ds.p1Score}-${ds.p2Score}|${ds.phase}|${ds.lastRoundWinner ?? 0}|${ds.matchWinner ?? 0}|${ds.arenaBiome}|${p1.hp}/${p1.maxHp}|${p1.gourdCharges}|${p1.primary.id}:${p1.primary.rarity}|${p1.secondary.id}|${p1.interactHint ?? ""}|${p2.active ? 1 : 0}|${p2.hp}/${p2.maxHp}|${p2.downed ? 1 : 0}|${p2.primary.id}|${p2.secondary.id}|${p2.interactHint ?? ""}|${boss ? `${boss.bossTitle}:${Math.round(boss.hp)}` : ""}|${engine.progress.discoveredRooms.length}|${engine.progress.collectedArtifacts.length}|${engine.progress.equippedArtifacts.length}|${engine.progress.discoveredLore.length}|${engine.progress.unlockedRelics.length}|${engine.progress.defeatedBosses.length}|${engine.progress.gold}|${toastSig}`;
+
+        if (nextSig !== hudSigRef.current) {
+          hudSigRef.current = nextSig;
+          hudRenderCountRef.current++;
+          const biome = BIOMES[engine.getActiveBiome()];
+          setHud({
+            roomId: room.id,
+            roomName: room.name,
+            biomeName: biome.name,
+            pvpMode: engine.pvpMode,
+            duelState: { ...ds },
+            p1Hp: p1.hp,
+            p1MaxHp: p1.maxHp,
+            p1Gourds: p1.gourdCharges,
+            p1Primary: p1.primary.id,
+            p1Secondary: p1.secondary.id,
+            p1PrimaryRarity: p1.primary.rarity,
+            p1InteractHint: p1.interactHint,
+            p2Active: p2.active,
+            p2Hp: p2.hp,
+            p2MaxHp: p2.maxHp,
+            p2Downed: p2.downed,
+            p2Primary: p2.primary.id,
+            p2Secondary: p2.secondary.id,
+            p2InteractHint: p2.interactHint,
+            activeBoss: boss
+              ? { title: boss.bossTitle ?? "GUARDIAN", hp: boss.hp, maxHp: boss.maxHp }
+              : null,
+            discoveredRooms: [...engine.progress.discoveredRooms],
+            collectedArtifacts: [...engine.progress.collectedArtifacts],
+            equippedArtifacts: [...engine.progress.equippedArtifacts],
+            discoveredLore: [...engine.progress.discoveredLore],
+            unlockedRelics: [...engine.progress.unlockedRelics],
+            defeatedBosses: [...engine.progress.defeatedBosses],
+            gold: engine.progress.gold,
+            toasts: [...engine.toasts],
+          });
+        }
       }
 
       rafId = requestAnimationFrame(frame);
@@ -703,7 +801,7 @@ export function GameRoot() {
     const eng = engineRef.current;
     const coop = coopRef.current;
     if (!eng || !coop) return;
-    await coop.startHost(eng.getSnapshot());
+    await coop.startHost(eng.getCompactSnapshot(), eng.getProgressSyncEvent());
   };
 
   const handleJoinCoop = async (code: string) => {
@@ -728,6 +826,7 @@ export function GameRoot() {
     <main className="fixed inset-0 h-[100dvh] w-[100dvw] overflow-hidden bg-slate-950 select-none touch-none">
       {/* 60 FPS Fullscreen Metroidvania Canvas */}
       <canvas ref={canvasRef} className="block h-full w-full" />
+      <div className="pointer-events-none fixed inset-0 z-10 shadow-[inset_0_0_64px_rgba(4,6,14,0.42)]" />
 
       {/* TOP HUD BAR (Zero overlap with bottom touch controls on 844x390 landscape) */}
       {started && (
@@ -921,169 +1020,191 @@ export function GameRoot() {
             )}
           </div>
 
-          {/* TOP-RIGHT: Mini Fog-of-War Minimap + Action Buttons */}
-          <div className="pointer-events-auto flex items-center gap-1">
-            {/* Clickable Live Minimap */}
-            <button
-              type="button"
-              data-testid="btn-open-map"
-              onClick={() => setMapOpen(true)}
-              title="Open World Map (M)"
-              className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 p-1.5 backdrop-blur-md hover:border-amber-300"
-            >
-              <div className="grid grid-cols-8 gap-[2px]">
-                {Array.from({ length: 24 }).map((_, i) => {
-                  const gx = i % 8;
-                  const gy = Math.floor(i / 8);
-                  const r = ROOM_LIST.find((rm) => rm.gx === gx && rm.gy === gy);
-                  if (!r) return <span key={i} className="h-1.5 w-2" />;
-                  const disc = hud.discoveredRooms.includes(r.id);
-                  const cur = r.id === hud.roomId;
-                  return (
-                    <span
-                      key={i}
-                      className={`h-1.5 w-2 rounded-[1px] ${cur ? "animate-pulse ring-1 ring-white" : ""}`}
-                      style={{
-                        backgroundColor: cur
-                          ? "#ffffff"
-                          : disc
-                          ? BIOMES[r.biome].mapColor
-                          : "rgba(51,65,85,0.45)",
-                      }}
-                    />
-                  );
-                })}
-              </div>
-              <Compass className="h-3.5 w-3.5 text-amber-300" />
-            </button>
-
-            <button
-              type="button"
-              data-testid="btn-open-codex"
-              onClick={() => {
-                setCodexTab("artifacts");
-                setCodexOpen(true);
-              }}
-              title="Artifacts & Historical Codex (Tab)"
-              className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 px-2 py-1.5 text-[10px] font-black text-amber-200 backdrop-blur-md hover:border-amber-300"
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>
-                {hud.collectedArtifacts.length}/{ARTIFACTS.length}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="btn-open-coop"
-              onClick={() => setCoopOpen(true)}
-              title="2-Player QR Co-op & PvP Duel"
-              className={`flex items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[10px] font-black backdrop-blur-md ${
-                coopStatus.connected
-                  ? "border-emerald-400 bg-emerald-950/85 text-emerald-200"
-                  : "border-sky-400/45 bg-slate-950/80 text-sky-200 hover:border-sky-300"
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>{coopStatus.connected ? "2P LIVE" : "2P QR"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleFullscreenLandscape}
-              title="Fullscreen & Landscape Lock"
-              aria-label="Fullscreen"
-              className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-
-            <div className="relative">
+          {/* TOP-RIGHT: Mini Fog-of-War Minimap + Action Buttons + Live 2P Netcode Telemetry Pill */}
+          <div className="pointer-events-auto flex flex-col items-end gap-1">
+            <div className="flex items-center gap-1">
+              {/* Clickable Live Minimap */}
               <button
                 type="button"
-                data-testid="btn-audio-settings"
-                onClick={() => {
-                  unlockAudio();
-                  setAudioOpen((v) => !v);
-                }}
-                aria-label="Audio Settings"
-                title="Music, Ambience & SFX Mixer"
-                className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
+                data-testid="btn-open-map"
+                onClick={() => setMapOpen(true)}
+                title="Open World Map (M)"
+                className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 p-1.5 backdrop-blur-md hover:border-amber-300"
               >
-                {audioSettings.muted ? (
-                  <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5 text-amber-300" />
-                )}
+                <div className="grid grid-cols-8 gap-[2px]">
+                  {Array.from({ length: 24 }).map((_, i) => {
+                    const gx = i % 8;
+                    const gy = Math.floor(i / 8);
+                    const r = ROOM_LIST.find((rm) => rm.gx === gx && rm.gy === gy);
+                    if (!r) return <span key={i} className="h-1.5 w-2" />;
+                    const disc = hud.discoveredRooms.includes(r.id);
+                    const cur = r.id === hud.roomId;
+                    return (
+                      <span
+                        key={i}
+                        className={`h-1.5 w-2 rounded-[1px] ${cur ? "animate-pulse ring-1 ring-white" : ""}`}
+                        style={{
+                          backgroundColor: cur
+                            ? "#ffffff"
+                            : disc
+                            ? BIOMES[r.biome].mapColor
+                            : "rgba(51,65,85,0.45)",
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                <Compass className="h-3.5 w-3.5 text-amber-300" />
               </button>
 
-              {audioOpen && (
-                <div
-                  data-testid="audio-mixer-popover"
-                  className="absolute right-0 top-10 z-50 w-52 rounded-2xl border border-amber-400/40 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
-                >
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-[10px] font-black tracking-wider text-amber-300">AUDIO MIXER</span>
-                    <button
-                      type="button"
-                      onClick={() => soundEngine.setMuted(!audioSettings.muted)}
-                      className={`rounded-lg px-2 py-0.5 text-[10px] font-black ${
-                        audioSettings.muted
-                          ? "bg-rose-500/20 text-rose-300 border border-rose-400/40"
-                          : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
-                      }`}
-                    >
-                      {audioSettings.muted ? "MUTED" : "LIVE"}
-                    </button>
-                  </div>
+              <button
+                type="button"
+                data-testid="btn-open-codex"
+                onClick={() => {
+                  setCodexTab("artifacts");
+                  setCodexOpen(true);
+                }}
+                title="Artifacts & Historical Codex (Tab)"
+                className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 px-2 py-1.5 text-[10px] font-black text-amber-200 backdrop-blur-md hover:border-amber-300"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>
+                  {hud.collectedArtifacts.length}/{ARTIFACTS.length}
+                </span>
+              </button>
 
-                  <div className="space-y-2 text-[10px] text-slate-200">
-                    <label className="block">
-                      <div className="mb-0.5 flex justify-between font-bold">
-                        <span>Music</span>
-                        <span className="text-amber-300">{Math.round(audioSettings.musicVol * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(audioSettings.musicVol * 100)}
-                        onChange={(e) => soundEngine.updateSettings({ musicVol: Number(e.target.value) / 100 })}
-                        className="h-1.5 w-full accent-amber-400"
-                      />
-                    </label>
-                    <label className="block">
-                      <div className="mb-0.5 flex justify-between font-bold">
-                        <span>Ambience</span>
-                        <span className="text-teal-300">{Math.round(audioSettings.ambienceVol * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(audioSettings.ambienceVol * 100)}
-                        onChange={(e) => soundEngine.updateSettings({ ambienceVol: Number(e.target.value) / 100 })}
-                        className="h-1.5 w-full accent-teal-400"
-                      />
-                    </label>
-                    <label className="block">
-                      <div className="mb-0.5 flex justify-between font-bold">
-                        <span>Combat SFX</span>
-                        <span className="text-sky-300">{Math.round(audioSettings.sfxVol * 100)}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={Math.round(audioSettings.sfxVol * 100)}
-                        onChange={(e) => soundEngine.updateSettings({ sfxVol: Number(e.target.value) / 100 })}
-                        className="h-1.5 w-full accent-sky-400"
-                      />
-                    </label>
+              <button
+                type="button"
+                data-testid="btn-open-coop"
+                onClick={() => setCoopOpen(true)}
+                title="2-Player QR Co-op & PvP Duel"
+                className={`flex items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[10px] font-black backdrop-blur-md ${
+                  coopStatus.connected
+                    ? "border-emerald-400 bg-emerald-950/85 text-emerald-200"
+                    : "border-sky-400/45 bg-slate-950/80 text-sky-200 hover:border-sky-300"
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span>{coopStatus.connected ? "2P LIVE" : "2P QR"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFullscreenLandscape}
+                title="Fullscreen & Landscape Lock"
+                aria-label="Fullscreen"
+                className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  data-testid="btn-audio-settings"
+                  onClick={() => {
+                    unlockAudio();
+                    setAudioOpen((v) => !v);
+                  }}
+                  aria-label="Audio Settings"
+                  title="Music, Ambience & SFX Mixer"
+                  className="rounded-xl border border-slate-700 bg-slate-950/80 p-1.5 text-slate-200 hover:border-amber-300"
+                >
+                  {audioSettings.muted ? (
+                    <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5 text-amber-300" />
+                  )}
+                </button>
+
+                {audioOpen && (
+                  <div
+                    data-testid="audio-mixer-popover"
+                    className="absolute right-0 top-10 z-50 w-52 rounded-2xl border border-amber-400/40 bg-slate-950/95 p-3 shadow-2xl backdrop-blur-md"
+                  >
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[10px] font-black tracking-wider text-amber-300">AUDIO MIXER</span>
+                      <button
+                        type="button"
+                        onClick={() => soundEngine.setMuted(!audioSettings.muted)}
+                        className={`rounded-lg px-2 py-0.5 text-[10px] font-black ${
+                          audioSettings.muted
+                            ? "bg-rose-500/20 text-rose-300 border border-rose-400/40"
+                            : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                        }`}
+                      >
+                        {audioSettings.muted ? "MUTED" : "LIVE"}
+                      </button>
+                    </div>
+
+                    <div className="space-y-2 text-[10px] text-slate-200">
+                      <label className="block">
+                        <div className="mb-0.5 flex justify-between font-bold">
+                          <span>Music</span>
+                          <span className="text-amber-300">{Math.round(audioSettings.musicVol * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round(audioSettings.musicVol * 100)}
+                          onChange={(e) => soundEngine.updateSettings({ musicVol: Number(e.target.value) / 100 })}
+                          className="h-1.5 w-full accent-amber-400"
+                        />
+                      </label>
+                      <label className="block">
+                        <div className="mb-0.5 flex justify-between font-bold">
+                          <span>Ambience</span>
+                          <span className="text-teal-300">{Math.round(audioSettings.ambienceVol * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round(audioSettings.ambienceVol * 100)}
+                          onChange={(e) => soundEngine.updateSettings({ ambienceVol: Number(e.target.value) / 100 })}
+                          className="h-1.5 w-full accent-teal-400"
+                        />
+                      </label>
+                      <label className="block">
+                        <div className="mb-0.5 flex justify-between font-bold">
+                          <span>Combat SFX</span>
+                          <span className="text-sky-300">{Math.round(audioSettings.sfxVol * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={Math.round(audioSettings.sfxVol * 100)}
+                          onChange={(e) => soundEngine.updateSettings({ sfxVol: Number(e.target.value) / 100 })}
+                          className="h-1.5 w-full accent-sky-400"
+                        />
+                      </label>
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </div>
+
+            {/* Toggleable Live Netcode Telemetry Pill (2P sessions only, zero React re-renders!) */}
+            {(coopStatus.connected || coopStatus.role !== "solo" || hud.p2Active) && (
+              <button
+                type="button"
+                data-testid="net-telemetry-pill"
+                onClick={() => setTelemetryExpanded((v) => !v)}
+                title="Toggle 2P Netcode Telemetry"
+                className="flex items-center gap-1 rounded-full border border-emerald-400/35 bg-slate-950/75 px-2 py-0.5 font-mono text-[9px] font-bold tracking-tight text-emerald-300 backdrop-blur-md hover:border-emerald-300/70"
+              >
+                <Activity className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
+                {telemetryExpanded ? (
+                  <span ref={telemetryTextRef} data-testid="net-telemetry-text">
+                    60 FPS | 0 ms | 0.0 KB/s
+                  </span>
+                ) : (
+                  <span>NET</span>
+                )}
+              </button>
+            )}
           </div>
         </header>
       )}

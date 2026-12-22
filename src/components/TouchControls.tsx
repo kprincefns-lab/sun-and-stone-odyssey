@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { memo, useRef } from "react";
 import {
   ArrowUp,
   Crosshair,
@@ -36,7 +36,12 @@ interface Props {
   onUnlockAudio: () => void;
 }
 
-export function TouchControls({
+const KNOB_IDLE_CLASS =
+  "absolute h-12 w-12 rounded-full border-2 border-amber-200/50 bg-slate-800/70 will-change-transform";
+const KNOB_ACTIVE_CLASS =
+  "absolute h-12 w-12 rounded-full border-2 border-amber-300 bg-amber-400/50 shadow-[0_0_16px_rgba(251,191,36,0.6)] will-change-transform";
+
+export const TouchControls = memo(function TouchControls({
   inputRef,
   interactHint,
   gourdCharges,
@@ -48,13 +53,20 @@ export function TouchControls({
   const stickCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const wasDownRef = useRef(false);
   const lastDownFlickMs = useRef(0);
-  const [knob, setKnob] = useState<{ x: number; y: number; active: boolean }>({
-    x: 0,
-    y: 0,
-    active: false,
-  });
+  const knobRef = useRef<HTMLDivElement | null>(null);
+  const knobActiveRef = useRef(false);
 
   const maxRadius = 38;
+
+  const setKnobDom = (x: number, y: number, active: boolean) => {
+    const el = knobRef.current;
+    if (!el) return;
+    el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+    if (knobActiveRef.current !== active) {
+      knobActiveRef.current = active;
+      el.className = active ? KNOB_ACTIVE_CLASS : KNOB_IDLE_CLASS;
+    }
+  };
 
   const handleStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -82,7 +94,7 @@ export function TouchControls({
     wasDownRef.current = false;
     inputRef.current.moveX = 0;
     inputRef.current.moveY = 0;
-    setKnob({ x: 0, y: 0, active: false });
+    setKnobDom(0, 0, false);
   };
 
   const updateStick = (clientX: number, clientY: number) => {
@@ -115,7 +127,7 @@ export function TouchControls({
 
     inputRef.current.moveX = nx;
     inputRef.current.moveY = ny;
-    setKnob({ x: kx, y: ky, active: true });
+    setKnobDom(kx, ky, true);
   };
 
   const pressBtn = (key: keyof TouchInputRef, holdKey?: keyof TouchInputRef) => ({
@@ -161,14 +173,14 @@ export function TouchControls({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none touch-none">
-      {/* LEFT ZONE: Virtual Analog Stick */}
+      {/* LEFT ZONE: Virtual Analog Stick (Zero React re-renders on pointermove!) */}
       <div
         data-testid="touch-stick"
         onPointerDown={handleStickDown}
         onPointerMove={handleStickMove}
         onPointerUp={handleStickUp}
         onPointerCancel={handleStickUp}
-        className="pointer-events-auto absolute bottom-4 left-4 sm:bottom-5 sm:left-6 flex h-28 w-28 items-center justify-center rounded-full border border-amber-300/30 bg-slate-950/40 backdrop-blur-sm"
+        className="pointer-events-auto absolute bottom-4 left-4 sm:bottom-5 sm:left-6 flex h-28 w-28 items-center justify-center rounded-full border border-amber-300/30 bg-slate-950/55"
         style={{
           marginLeft: "env(safe-area-inset-left)",
           marginBottom: "env(safe-area-inset-bottom)",
@@ -176,12 +188,9 @@ export function TouchControls({
       >
         <div className="h-14 w-14 rounded-full border border-amber-200/20" />
         <div
-          className={`absolute h-12 w-12 rounded-full border-2 transition-colors ${
-            knob.active
-              ? "border-amber-300 bg-amber-400/50 shadow-[0_0_16px_rgba(251,191,36,0.6)]"
-              : "border-amber-200/50 bg-slate-800/70"
-          }`}
-          style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
+          ref={knobRef}
+          className={KNOB_IDLE_CLASS}
+          style={{ transform: "translate3d(0px, 0px, 0)" }}
         />
         <span className="pointer-events-none absolute -top-4 whitespace-nowrap text-[9px] font-bold tracking-wider text-amber-200/60 uppercase">
           Move / Slide ↓+Dash
@@ -209,7 +218,7 @@ export function TouchControls({
           data-testid="btn-grapple"
           aria-label="Grapple or Sun-Slam"
           {...pressBtn("grapplePressed")}
-          className="absolute left-3 top-0 flex h-12 w-12 flex-col items-center justify-center rounded-full border border-violet-300/50 bg-violet-950/60 text-violet-100 backdrop-blur-sm active:scale-90 active:bg-violet-500/70"
+          className="absolute left-3 top-0 flex h-12 w-12 flex-col items-center justify-center rounded-full border border-violet-300/50 bg-violet-950/60 text-violet-100 active:scale-90 active:bg-violet-500/70"
         >
           {hasSlam ? <Flame className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
           <span className="text-[8px] font-extrabold uppercase">
@@ -223,7 +232,7 @@ export function TouchControls({
           data-testid="btn-secondary"
           aria-label="Ranged or Parry"
           {...pressBtn("atk2Pressed")}
-          className="absolute left-[72px] top-1 flex h-12 w-12 flex-col items-center justify-center rounded-full border border-sky-300/55 bg-sky-950/60 text-sky-100 backdrop-blur-sm active:scale-90 active:bg-sky-500/70"
+          className="absolute left-[72px] top-1 flex h-12 w-12 flex-col items-center justify-center rounded-full border border-sky-300/55 bg-sky-950/60 text-sky-100 active:scale-90 active:bg-sky-500/70"
         >
           <Crosshair className="h-4 w-4" />
           <span className="text-[8px] font-extrabold uppercase">Bow/Pry</span>
@@ -235,7 +244,7 @@ export function TouchControls({
           data-testid="btn-interact"
           aria-label={interactHint ? "Interact" : "Healing Gourd"}
           {...handleInteractOrHeal}
-          className={`absolute right-1 top-3 flex h-12 w-12 flex-col items-center justify-center rounded-full border backdrop-blur-sm active:scale-90 ${
+          className={`absolute right-1 top-3 flex h-12 w-12 flex-col items-center justify-center rounded-full border active:scale-90 ${
             interactHint
               ? "animate-pulse border-amber-300 bg-amber-500/80 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.85)]"
               : "border-emerald-300/55 bg-emerald-950/60 text-emerald-100"
@@ -260,7 +269,7 @@ export function TouchControls({
           data-testid="btn-dash"
           aria-label="Jaguar Wind-Dash"
           {...pressBtn("dashPressed")}
-          className="absolute bottom-2 left-0 flex h-13 w-13 flex-col items-center justify-center rounded-full border border-teal-300/60 bg-teal-950/65 text-teal-100 backdrop-blur-sm active:scale-90 active:bg-teal-500/70"
+          className="absolute bottom-2 left-0 flex h-13 w-13 flex-col items-center justify-center rounded-full border border-teal-300/60 bg-teal-950/65 text-teal-100 active:scale-90 active:bg-teal-500/70"
         >
           <Wind className="h-5 w-5" />
           <span className="text-[8px] font-extrabold uppercase">Dash</span>
@@ -272,7 +281,7 @@ export function TouchControls({
           data-testid="btn-attack"
           aria-label="Primary Attack"
           {...pressBtn("atk1Pressed")}
-          className="absolute bottom-1 left-[64px] flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-amber-300/80 bg-gradient-to-br from-amber-600/75 to-rose-700/75 text-amber-50 shadow-[0_0_18px_rgba(245,158,11,0.45)] backdrop-blur-sm active:scale-90"
+          className="absolute bottom-1 left-[64px] flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-amber-300/80 bg-gradient-to-br from-amber-600/75 to-rose-700/75 text-amber-50 shadow-[0_0_18px_rgba(245,158,11,0.45)] active:scale-90"
         >
           <Sword className="h-6 w-6" />
           <span className="text-[9px] font-black uppercase">Strike</span>
@@ -284,7 +293,7 @@ export function TouchControls({
           data-testid="btn-jump"
           aria-label="Jump"
           {...pressBtn("jumpPressed", "jumpHeld")}
-          className="absolute bottom-1 right-1 flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-emerald-300/80 bg-gradient-to-br from-emerald-600/70 to-teal-800/75 text-emerald-50 shadow-[0_0_18px_rgba(16,185,129,0.4)] backdrop-blur-sm active:scale-90"
+          className="absolute bottom-1 right-1 flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-emerald-300/80 bg-gradient-to-br from-emerald-600/70 to-teal-800/75 text-emerald-50 shadow-[0_0_18px_rgba(16,185,129,0.4)] active:scale-90"
         >
           <ArrowUp className="h-6 w-6" />
           <span className="text-[9px] font-black uppercase">Jump</span>
@@ -292,4 +301,4 @@ export function TouchControls({
       </div>
     </div>
   );
-}
+});

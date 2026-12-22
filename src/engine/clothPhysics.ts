@@ -251,10 +251,6 @@ export class CapeClothChain {
     const last = this.nodes[this.nodes.length - 1];
 
     ctx.save();
-    if (dashing) {
-      ctx.shadowColor = style.glowColor;
-      ctx.shadowBlur = 12;
-    }
 
     const grad = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
     grad.addColorStop(0, style.topColor);

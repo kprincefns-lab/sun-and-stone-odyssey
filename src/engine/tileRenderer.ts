@@ -131,6 +131,8 @@ function isSolidChar(ch: string): boolean {
 
 export class SeamlessTileRenderer {
   private patterns = new Map<string, CanvasPattern>();
+  private roomCache: HTMLCanvasElement | null = null;
+  private roomCacheKey = "";
 
   private getPattern(
     ctx: CanvasRenderingContext2D,
@@ -241,131 +243,252 @@ export class SeamlessTileRenderer {
     }
   }
 
+  private bakeStaticRoomLayer(
+    engine: MetroidvaniaEngine,
+    biome: BiomeId,
+    getImg: (s: string) => HTMLImageElement | null
+  ): HTMLCanvasElement {
+    const room = engine.getRoom();
+    const style = BIOME_LEVEL_STYLE[biome];
+    const worldW = room.cols * TILE_SIZE;
+    const worldH = ROOM_ROWS * TILE_SIZE;
+
+    const c = this.roomCache ?? document.createElement("canvas");
+    if (c.width !== worldW || c.height !== worldH) {
+      c.width = worldW;
+      c.height = worldH;
+    }
+    const g = c.getContext("2d");
+    if (!g) return c;
+    g.clearRect(0, 0, worldW, worldH);
+
+    const surfaceImg = getImg(style.surfaceImg);
+    const pat = surfaceImg ? g.createPattern(surfaceImg, "repeat") : null;
+
+    // -----------------------------------------------------------------------
+    // PASS 1: CONTINUOUS MERGED SOLID MASS FILL (ZERO INTERNAL GRID BORDERS!)
+    // -----------------------------------------------------------------------
+    g.save();
+    g.beginPath();
+    for (let r = 0; r < ROOM_ROWS; r++) {
+      let col = 0;
+      while (col < room.cols) {
+        if (!isSolidChar(engine.getTile(col, r))) {
+          col++;
+          continue;
+        }
+        const c0 = col;
+        while (col < room.cols && isSolidChar(engine.getTile(col, r))) col++;
+        g.rect(c0 * TILE_SIZE, r * TILE_SIZE, (col - c0) * TILE_SIZE + 0.5, TILE_SIZE + 0.5);
+      }
+    }
+    g.fillStyle = pat ?? style.fallbackFill;
+    g.fill();
+
+    // Subtle deep-earth vertical darkening inside solid masses for Silksong depth
+    g.clip();
+    const depthGrad = g.createLinearGradient(0, 0, 0, worldH);
+    depthGrad.addColorStop(0, "rgba(6, 9, 18, 0.14)");
+    depthGrad.addColorStop(0.82, "rgba(6, 9, 18, 0.10)");
+    depthGrad.addColorStop(1, "rgba(4, 6, 12, 0.55)");
+    g.fillStyle = depthGrad;
+    g.fillRect(0, 0, worldW, worldH);
+    g.restore();
+
+    // -----------------------------------------------------------------------
+    // PASS 2: 4-BIT / 8-BIT AUTO-TILED OUTER EDGES, TOP-CAP TRIM & CRAGGY UNDERSIDES
+    // -----------------------------------------------------------------------
+    for (let r = 0; r < ROOM_ROWS; r++) {
+      for (let col = 0; col < room.cols; col++) {
+        const ch = engine.getTile(col, r);
+        if (!isSolidChar(ch)) continue;
+
+        const x = col * TILE_SIZE;
+        const y = r * TILE_SIZE;
+        const solidT = r === 0 ? true : isSolidChar(engine.getTile(col, r - 1));
+        const solidB = r === ROOM_ROWS - 1 ? true : isSolidChar(engine.getTile(col, r + 1));
+        const solidL = col === 0 ? true : isSolidChar(engine.getTile(col - 1, r));
+        const solidR = col === room.cols - 1 ? true : isSolidChar(engine.getTile(col + 1, r));
+        const h = hash2d(col, r);
+
+        if (!solidL) {
+          g.fillStyle = "rgba(5, 7, 14, 0.72)";
+          g.fillRect(x, y, 3.5, TILE_SIZE);
+          g.fillStyle = style.sideRim;
+          g.fillRect(x + 3.5, y, 2.5, TILE_SIZE);
+        }
+
+        if (!solidR) {
+          g.fillStyle = "rgba(5, 7, 14, 0.72)";
+          g.fillRect(x + TILE_SIZE - 3.5, y, 3.5, TILE_SIZE);
+          g.fillStyle = style.sideRim;
+          g.fillRect(x + TILE_SIZE - 6, y, 2.5, TILE_SIZE);
+        }
+
+        if (!solidB) {
+          g.save();
+          g.fillStyle = style.undersideFill;
+          g.strokeStyle = "rgba(5, 7, 14, 0.85)";
+          g.lineWidth = 1.6;
+          const jag1 = 5 + Math.floor(h * 7);
+          const jag2 = 4 + Math.floor(hash2d(col + 7, r + 3) * 8);
+          g.beginPath();
+          g.moveTo(x - (solidL ? 0 : 1), y + TILE_SIZE - 5);
+          g.lineTo(x + TILE_SIZE + (solidR ? 0 : 1), y + TILE_SIZE - 5);
+          g.lineTo(x + TILE_SIZE - 3, y + TILE_SIZE + jag2 * 0.4);
+          g.lineTo(x + TILE_SIZE * 0.68, y + TILE_SIZE + jag1);
+          g.lineTo(x + TILE_SIZE * 0.42, y + TILE_SIZE + 2);
+          g.lineTo(x + TILE_SIZE * 0.2, y + TILE_SIZE + jag2);
+          g.lineTo(x + 2, y + TILE_SIZE + 2);
+          g.closePath();
+          g.fill();
+          g.stroke();
+
+          if (h > 0.64) {
+            const len = 14 + (h - 0.64) * 58;
+            g.strokeStyle =
+              style.trimStyle === "moss" ? "rgba(74, 222, 128, 0.55)" : "rgba(120, 96, 72, 0.52)";
+            g.lineWidth = 1.8;
+            g.beginPath();
+            g.moveTo(x + 14 + h * 12, y + TILE_SIZE + 2);
+            g.quadraticCurveTo(x + 16 + h * 12, y + TILE_SIZE + len * 0.6, x + 15 + h * 12, y + TILE_SIZE + len);
+            g.stroke();
+          }
+          g.restore();
+        }
+
+        if (!solidT) {
+          this.drawTopSurfaceTrim(g, x, y, solidL, solidR, h, style, 0, col, r);
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // PASS 3: ORNATE BIOME ONE-WAY PLATFORMS ('=') AS MERGED ARCHITECTURAL SPANS
+    // -----------------------------------------------------------------------
+    const platImg = getImg(style.platformImg);
+    for (let r = 0; r < ROOM_ROWS; r++) {
+      let col = 0;
+      while (col < room.cols) {
+        if (engine.getTile(col, r) !== "=") {
+          col++;
+          continue;
+        }
+        const c0 = col;
+        while (col < room.cols && engine.getTile(col, r) === "=") col++;
+        const spanW = (col - c0) * TILE_SIZE;
+        const x = c0 * TILE_SIZE;
+        const y = r * TILE_SIZE;
+
+        if (platImg) {
+          const natW = platImg.naturalWidth;
+          const natH = platImg.naturalHeight;
+          const drawH = Math.min(46, Math.max(24, Math.round((natH / natW) * 155)));
+          const capSrc = Math.floor(natW * 0.22);
+          const capDraw = Math.min(Math.floor(spanW * 0.35), Math.round(drawH * 0.95));
+          const midSrc = natW - capSrc * 2;
+          const midDraw = Math.max(0, spanW - capDraw * 2);
+          const dy = y - 5;
+
+          g.save();
+          g.shadowColor = "rgba(0, 0, 0, 0.55)";
+          g.shadowBlur = 8;
+          g.shadowOffsetY = 4;
+          g.drawImage(platImg, 0, 0, capSrc, natH, x - 3, dy, capDraw + 3, drawH);
+          if (midDraw > 0) {
+            g.drawImage(platImg, capSrc, 0, midSrc, natH, x + capDraw - 1, dy, midDraw + 2, drawH);
+          }
+          g.drawImage(platImg, natW - capSrc, 0, capSrc, natH, x + spanW - capDraw, dy, capDraw + 3, drawH);
+          g.restore();
+        } else {
+          g.fillStyle = style.topCapMain;
+          g.fillRect(x, y, spanW, 12);
+          g.fillStyle = style.topCapHighlight;
+          g.fillRect(x, y, spanW, 3);
+        }
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // PASS 4: HAND-CRAFTED OBSIDIAN / BASALT / BRONZE SPIKES ('^')
+    // -----------------------------------------------------------------------
+    const spikeImg = getImg(style.spikeImg);
+    for (let r = 0; r < ROOM_ROWS; r++) {
+      for (let col = 0; col < room.cols; col++) {
+        if (engine.getTile(col, r) !== "^") continue;
+        const x = col * TILE_SIZE;
+        const y = r * TILE_SIZE;
+        if (spikeImg) {
+          g.save();
+          g.shadowColor = style.trimStyle === "bronze" ? "rgba(251, 191, 36, 0.38)" : "rgba(226, 232, 240, 0.35)";
+          g.shadowBlur = 6;
+          g.drawImage(spikeImg, x - 4, y + 2, TILE_SIZE + 8, TILE_SIZE + 2);
+          g.restore();
+        } else {
+          g.fillStyle = "#1e293b";
+          g.fillRect(x, y + 18, TILE_SIZE, 22);
+        }
+      }
+    }
+
+    this.roomCache = c;
+    return c;
+  }
+
   /**
    * Seamless auto-tiled solid terrain + ornate biome platforms + hand-crafted spikes.
-   * Zero internal grid borders!
+   * Baked into a per-room offscreen canvas cache for locked 60 FPS on mobile!
    */
   public drawTerrainAndProps(
     ctx: CanvasRenderingContext2D,
     engine: MetroidvaniaEngine,
     biome: BiomeId,
     time: number,
-    getImg: (s: string) => HTMLImageElement | null
+    getImg: (s: string) => HTMLImageElement | null,
+    camX = 0,
+    camY = 0,
+    viewW = 0,
+    viewH = 0
   ) {
     const room = engine.getRoom();
     const style = BIOME_LEVEL_STYLE[biome];
-    const pat = this.getPattern(ctx, style.surfaceImg, getImg);
     const hasRadar = engine.hasPerk("secret_radar");
+    const assetMask =
+      (getImg(style.surfaceImg) ? 1 : 0) |
+      (getImg(style.platformImg) ? 2 : 0) |
+      (getImg(style.spikeImg) ? 4 : 0);
+    const cacheKey = `${room.id}|${biome}|${engine.progress.brokenTiles.length}|${assetMask}`;
 
-    // -----------------------------------------------------------------------
-    // PASS 1: CONTINUOUS MERGED SOLID MASS FILL (ZERO INTERNAL GRID BORDERS!)
-    // -----------------------------------------------------------------------
-    ctx.save();
-    ctx.beginPath();
-    for (let r = 0; r < ROOM_ROWS; r++) {
-      let c = 0;
-      while (c < room.cols) {
-        if (!isSolidChar(engine.getTile(c, r))) {
-          c++;
-          continue;
+    if (typeof document !== "undefined") {
+      if (!this.roomCache || this.roomCacheKey !== cacheKey) {
+        this.bakeStaticRoomLayer(engine, biome, getImg);
+        this.roomCacheKey = cacheKey;
+      }
+      if (this.roomCache) {
+        if (viewW > 0 && viewH > 0) {
+          const sx = Math.max(0, Math.floor(camX) - 2);
+          const sy = Math.max(0, Math.floor(camY) - 2);
+          const sw = Math.min(this.roomCache.width - sx, Math.ceil(viewW) + 4);
+          const sh = Math.min(this.roomCache.height - sy, Math.ceil(viewH) + 4);
+          if (sw > 0 && sh > 0) {
+            ctx.drawImage(this.roomCache, sx, sy, sw, sh, sx, sy, sw, sh);
+          }
+        } else {
+          ctx.drawImage(this.roomCache, 0, 0);
         }
-        const c0 = c;
-        while (c < room.cols && isSolidChar(engine.getTile(c, r))) c++;
-        // Merge horizontal solid runs cleanly with 0.5px overlap to avoid hairline subpixel seams
-        ctx.rect(c0 * TILE_SIZE, r * TILE_SIZE, (c - c0) * TILE_SIZE + 0.5, TILE_SIZE + 0.5);
       }
     }
-    ctx.fillStyle = pat ?? style.fallbackFill;
-    ctx.fill();
 
-    // Subtle deep-earth vertical darkening inside solid masses for Silksong depth
-    ctx.clip();
-    const depthGrad = ctx.createLinearGradient(0, 0, 0, ROOM_ROWS * TILE_SIZE);
-    depthGrad.addColorStop(0, "rgba(6, 9, 18, 0.14)");
-    depthGrad.addColorStop(0.82, "rgba(6, 9, 18, 0.10)");
-    depthGrad.addColorStop(1, "rgba(4, 6, 12, 0.55)");
-    ctx.fillStyle = depthGrad;
-    ctx.fillRect(0, 0, room.cols * TILE_SIZE, ROOM_ROWS * TILE_SIZE);
-    ctx.restore();
-
-    // -----------------------------------------------------------------------
-    // PASS 2: 4-BIT / 8-BIT AUTO-TILED OUTER EDGES, TOP-CAP TRIM & CRAGGY UNDERSIDES
-    // -----------------------------------------------------------------------
+    // Dynamic shimmering crack fissures on Breakable Secret Walls ('B') & Sun-Slam Floors ('C')
     for (let r = 0; r < ROOM_ROWS; r++) {
       for (let c = 0; c < room.cols; c++) {
         const ch = engine.getTile(c, r);
-        if (!isSolidChar(ch)) continue;
-
+        if (ch !== "B" && ch !== "C") continue;
         const x = c * TILE_SIZE;
         const y = r * TILE_SIZE;
-        const solidT = r === 0 ? true : isSolidChar(engine.getTile(c, r - 1));
-        const solidB = r === ROOM_ROWS - 1 ? true : isSolidChar(engine.getTile(c, r + 1));
-        const solidL = c === 0 ? true : isSolidChar(engine.getTile(c - 1, r));
-        const solidR = c === room.cols - 1 ? true : isSolidChar(engine.getTile(c + 1, r));
-        const h = hash2d(c, r);
-
-        // 1. Exposed LEFT cliff edge
-        if (!solidL) {
-          ctx.fillStyle = "rgba(5, 7, 14, 0.72)";
-          ctx.fillRect(x, y, 3.5, TILE_SIZE);
-          ctx.fillStyle = style.sideRim;
-          ctx.fillRect(x + 3.5, y, 2.5, TILE_SIZE);
-        }
-
-        // 2. Exposed RIGHT cliff edge
-        if (!solidR) {
-          ctx.fillStyle = "rgba(5, 7, 14, 0.72)";
-          ctx.fillRect(x + TILE_SIZE - 3.5, y, 3.5, TILE_SIZE);
-          ctx.fillStyle = style.sideRim;
-          ctx.fillRect(x + TILE_SIZE - 6, y, 2.5, TILE_SIZE);
-        }
-
-        // 3. Exposed UNDERSIDE (craggy sculpted overhang + hanging roots/vines)
-        if (!solidB) {
-          ctx.save();
-          ctx.fillStyle = style.undersideFill;
-          ctx.strokeStyle = "rgba(5, 7, 14, 0.85)";
-          ctx.lineWidth = 1.6;
-          const jag1 = 5 + Math.floor(h * 7);
-          const jag2 = 4 + Math.floor(hash2d(c + 7, r + 3) * 8);
-          ctx.beginPath();
-          ctx.moveTo(x - (solidL ? 0 : 1), y + TILE_SIZE - 5);
-          ctx.lineTo(x + TILE_SIZE + (solidR ? 0 : 1), y + TILE_SIZE - 5);
-          ctx.lineTo(x + TILE_SIZE - 3, y + TILE_SIZE + jag2 * 0.4);
-          ctx.lineTo(x + TILE_SIZE * 0.68, y + TILE_SIZE + jag1);
-          ctx.lineTo(x + TILE_SIZE * 0.42, y + TILE_SIZE + 2);
-          ctx.lineTo(x + TILE_SIZE * 0.2, y + TILE_SIZE + jag2);
-          ctx.lineTo(x + 2, y + TILE_SIZE + 2);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          // Occasional hanging roots / jungle tendrils underneath ceilings & overhangs
-          if (h > 0.64) {
-            const sway = Math.sin(time * 2.1 + c * 1.3) * 3;
-            const len = 14 + (h - 0.64) * 58;
-            ctx.strokeStyle =
-              style.trimStyle === "moss" ? "rgba(74, 222, 128, 0.55)" : "rgba(120, 96, 72, 0.52)";
-            ctx.lineWidth = 1.8;
-            ctx.beginPath();
-            ctx.moveTo(x + 14 + h * 12, y + TILE_SIZE + 2);
-            ctx.quadraticCurveTo(x + 14 + h * 12 + sway, y + TILE_SIZE + len * 0.6, x + 14 + h * 12 + sway * 1.4, y + TILE_SIZE + len);
-            ctx.stroke();
-          }
-          ctx.restore();
-        }
-
-        // 4. Exposed TOP SURFACE (sculpted overhanging flagstones + biome cap trim)
-        if (!solidT) {
-          this.drawTopSurfaceTrim(ctx, x, y, solidL, solidR, h, style, time, c, r);
-        }
-
-        // 5. Special Breakable Secret Wall ('B') & Cracked Sun-Slam Floor ('C') fissures
         if (ch === "B") {
           ctx.save();
           ctx.strokeStyle = hasRadar ? "#fde047" : "rgba(251, 191, 36, 0.85)";
-          ctx.shadowColor = "#fbbf24";
-          ctx.shadowBlur = hasRadar ? 12 : 6;
           ctx.lineWidth = hasRadar ? 2.6 : 2.0;
           ctx.beginPath();
           ctx.moveTo(x + 7, y + 4);
@@ -379,13 +502,11 @@ export class SeamlessTileRenderer {
             ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
           }
           ctx.restore();
-        } else if (ch === "C") {
+        } else {
           ctx.save();
           ctx.fillStyle = `rgba(245, 158, 11, ${0.18 + 0.12 * Math.sin(time * 6)})`;
           ctx.fillRect(x, y, TILE_SIZE, TILE_SIZE);
           ctx.strokeStyle = "#fde047";
-          ctx.shadowColor = "#f59e0b";
-          ctx.shadowBlur = 8;
           ctx.lineWidth = 2.2;
           ctx.beginPath();
           ctx.moveTo(x + 4, y + 9);
@@ -393,81 +514,6 @@ export class SeamlessTileRenderer {
           ctx.lineTo(x + 36, y + 11);
           ctx.stroke();
           ctx.restore();
-        }
-      }
-    }
-
-    // -----------------------------------------------------------------------
-    // PASS 3: ORNATE BIOME ONE-WAY PLATFORMS ('=') AS MERGED ARCHITECTURAL SPANS
-    // -----------------------------------------------------------------------
-    const platImg = getImg(style.platformImg);
-    for (let r = 0; r < ROOM_ROWS; r++) {
-      let c = 0;
-      while (c < room.cols) {
-        if (engine.getTile(c, r) !== "=") {
-          c++;
-          continue;
-        }
-        const c0 = c;
-        while (c < room.cols && engine.getTile(c, r) === "=") c++;
-        const spanW = (c - c0) * TILE_SIZE;
-        const x = c0 * TILE_SIZE;
-        const y = r * TILE_SIZE;
-
-        if (platImg) {
-          // 3-slice horizontal draw so carved end-caps stay crisp regardless of platform length!
-          const natW = platImg.naturalWidth;
-          const natH = platImg.naturalHeight;
-          const drawH = Math.min(46, Math.max(24, Math.round((natH / natW) * 155)));
-          const capSrc = Math.floor(natW * 0.22);
-          const capDraw = Math.min(Math.floor(spanW * 0.35), Math.round(drawH * 0.95));
-          const midSrc = natW - capSrc * 2;
-          const midDraw = Math.max(0, spanW - capDraw * 2);
-          // Slight vertical lift (-4px) so top stone surface aligns flush with player feet at y
-          const dy = y - 5;
-
-          ctx.save();
-          // Grounded underside drop shadow
-          ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
-          ctx.shadowBlur = 8;
-          ctx.shadowOffsetY = 4;
-          // Left carved cap
-          ctx.drawImage(platImg, 0, 0, capSrc, natH, x - 3, dy, capDraw + 3, drawH);
-          // Center span
-          if (midDraw > 0) {
-            ctx.drawImage(platImg, capSrc, 0, midSrc, natH, x + capDraw - 1, dy, midDraw + 2, drawH);
-          }
-          // Right carved cap
-          ctx.drawImage(platImg, natW - capSrc, 0, capSrc, natH, x + spanW - capDraw, dy, capDraw + 3, drawH);
-          ctx.restore();
-        } else {
-          ctx.fillStyle = style.topCapMain;
-          ctx.fillRect(x, y, spanW, 12);
-          ctx.fillStyle = style.topCapHighlight;
-          ctx.fillRect(x, y, spanW, 3);
-        }
-      }
-    }
-
-    // -----------------------------------------------------------------------
-    // PASS 4: HAND-CRAFTED OBSIDIAN / BASALT / BRONZE SPIKES ('^')
-    // -----------------------------------------------------------------------
-    const spikeImg = getImg(style.spikeImg);
-    for (let r = 0; r < ROOM_ROWS; r++) {
-      for (let c = 0; c < room.cols; c++) {
-        if (engine.getTile(c, r) !== "^") continue;
-        const x = c * TILE_SIZE;
-        const y = r * TILE_SIZE;
-        if (spikeImg) {
-          ctx.save();
-          // Subtle pale rim glow so spikes remain 100% readable for downward pogo-strikes!
-          ctx.shadowColor = style.trimStyle === "bronze" ? "rgba(251, 191, 36, 0.38)" : "rgba(226, 232, 240, 0.35)";
-          ctx.shadowBlur = 6;
-          ctx.drawImage(spikeImg, x - 4, y + 2, TILE_SIZE + 8, TILE_SIZE + 2);
-          ctx.restore();
-        } else {
-          ctx.fillStyle = "#1e293b";
-          ctx.fillRect(x, y + 18, TILE_SIZE, 22);
         }
       }
     }

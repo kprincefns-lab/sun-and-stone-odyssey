@@ -148,14 +148,12 @@ function drawThrustShockCone(
   // Layer 1: Additive outer golden aura lance
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  ctx.globalAlpha = alpha * 0.72;
+  ctx.globalAlpha = alpha * 0.68;
   ctx.fillStyle = pal.outerGlow;
-  ctx.shadowColor = pal.outerGlow;
-  ctx.shadowBlur = 18;
   ctx.beginPath();
-  ctx.moveTo(-4, -spread * 1.15);
-  ctx.lineTo(len * 1.16, 0);
-  ctx.lineTo(-4, spread * 1.15);
+  ctx.moveTo(-4, -spread * 1.25);
+  ctx.lineTo(len * 1.18, 0);
+  ctx.lineTo(-4, spread * 1.25);
   ctx.lineTo(14, 0);
   ctx.closePath();
   ctx.fill();
@@ -311,11 +309,9 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
     // -------------------------------------------------------------------------
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = alpha * 0.65;
+    ctx.globalAlpha = alpha * 0.58;
     ctx.fillStyle = pal.outerGlow;
-    ctx.shadowColor = pal.outerGlow;
-    ctx.shadowBlur = isHit3 ? 24 : 16;
-    traceTaperedCrescent(ctx, liveRadius + 3, sweepTail, sweepHead, liveThick * 1.38, leadBias);
+    traceTaperedCrescent(ctx, liveRadius + 4, sweepTail, sweepHead, liveThick * 1.48, leadBias);
     ctx.fill();
     ctx.restore();
 
@@ -358,8 +354,6 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
       ctx.globalCompositeOperation = "lighter";
       ctx.globalAlpha = coreAlpha;
       ctx.fillStyle = pal.innerCore;
-      ctx.shadowColor = pal.innerCore;
-      ctx.shadowBlur = 10;
       const coreTail = sweepTail + (sweepHead - sweepTail) * 0.18;
       traceTaperedCrescent(ctx, liveRadius + 1.5, coreTail, sweepHead, liveThick * 0.36, 0.78);
       ctx.fill();
@@ -409,8 +403,6 @@ export function drawImpactStarbursts(ctx: CanvasRenderingContext2D, bursts: Impa
     // Outer colored 4-point star
     ctx.globalAlpha = alpha * 0.88;
     ctx.fillStyle = b.color;
-    ctx.shadowColor = b.color;
-    ctx.shadowBlur = 16;
     ctx.beginPath();
     const pts = 8;
     for (let i = 0; i < pts; i++) {
@@ -452,8 +444,6 @@ export function drawRingBursts(ctx: CanvasRenderingContext2D, rings: RingBurst[]
       r.kind === "parry_ring"
     ) {
       ctx.globalCompositeOperation = "lighter";
-      ctx.shadowColor = r.color;
-      ctx.shadowBlur = r.kind === "clash" ? 22 : 14;
     }
 
     ctx.globalAlpha = alpha * 0.92;

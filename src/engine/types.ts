@@ -356,3 +356,131 @@ export interface WorldSnapshot {
   gold: number;
   activeBoss: { title: string; hp: number; maxHp: number } | null;
 }
+
+/**
+ * Ultra-compact (<1.2 KB) 20 Hz realtime wire format — integer coordinates, zero visual/bone/tile bloat.
+ * Sent over unordered, unreliable WebRTC DataChannel with bufferedAmount backpressure guard.
+ */
+export interface CompactPlayer {
+  id: 1 | 2;
+  a: 0 | 1; // active
+  x: number; // integer px
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  mhp: number;
+  f: 1 | -1; // facing
+  st: AnimState; // animState
+  ap: number; // animProgress (0..100 integer)
+  cs: 0 | 1 | 2 | 3; // comboStep
+  sl: 0 | 1; // isSliding
+  sp: 0 | 1; // isSprinting
+  dn: 0 | 1; // downed
+  jp: JumpPhase; // jumpPhase
+  ad: AttackMoveDir; // attackDir
+  w: string; // activeWeaponDisplay / primary id
+  w2: string; // secondary id
+  g: number; // gourdCharges
+  pt: 0 | 1; // parrying active
+  ps: 0 | 1; // pvpStaggered
+  hf: 0 | 1; // hurtFlash
+  ga?: [number, number]; // grapple target [x, y] if grappling
+}
+
+export interface CompactEnemy {
+  id: string;
+  k: EnemyKind;
+  b?: 1; // isBoss
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  mhp: number;
+  f: 1 | -1;
+  s: EnemyState["state"];
+  ap: EnemyAnimPhase;
+  pp: number; // phaseProgress 0..100
+  tt: TelegraphType;
+  bp: 1 | 2; // bossPhase
+  hf: 0 | 1;
+}
+
+export interface CompactProjectile {
+  id: number;
+  o: "p1" | "p2" | "enemy";
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  c: string;
+}
+
+export interface CompactSnapshot {
+  t: number; // tick
+  ts: number; // host ms timestamp for interpolation
+  rm: string; // roomId
+  bi: BiomeId;
+  pm: PvpMode;
+  ds: [
+    number, // round
+    number, // p1Score
+    number, // p2Score
+    DuelState["phase"],
+    1 | 2 | 0, // lastRoundWinner
+    1 | 2 | 0, // matchWinner
+    BiomeId // arenaBiome
+  ];
+  cl?: [number, number, number]; // clashEvent [id, x, y]
+  p: [CompactPlayer, CompactPlayer];
+  e: CompactEnemy[]; // ONLY active enemies within 1.3x viewport!
+  pr?: CompactProjectile[];
+  ab?: [string, number, number]; // activeBoss [title, hp, maxHp]
+  gd: number; // gold
+}
+
+export interface CompactInput {
+  q: number; // seq
+  x: number; // moveX (-100..100)
+  y: number; // moveY (-100..100)
+  b: number; // bitmask of held/pressed flags
+  pg?: PingKind;
+}
+
+export type DiscreteNetEvent =
+  | {
+      kind: "PROGRESS_SYNC";
+      roomId: string;
+      biome: BiomeId;
+      pvpMode: PvpMode;
+      duelState: DuelState;
+      openedChests: string[];
+      brokenTiles: string[];
+      collectedArtifacts: string[];
+      discoveredLore: string[];
+      unlockedRelics: RelicId[];
+      discoveredRooms: string[];
+      defeatedBosses: string[];
+      drops: WorldDrop[];
+      pings: WorldPing[];
+      gold: number;
+    }
+  | { kind: "DUEL_KO"; winner: 1 | 2; p1Score: number; p2Score: number; round: number }
+  | { kind: "ARTIFACT_FOUND"; artifactId: string }
+  | { kind: "WEAPON_DROP"; drops: WorldDrop[] }
+  | { kind: "MODE_CHANGE"; pvpMode: PvpMode; duelState: DuelState; roomId: string; biome: BiomeId };
+
+export interface NetTelemetry {
+  fps: number;
+  minFps: number;
+  pingMs: number;
+  kbps: number;
+  avgSnapBytes: number;
+  lastSnapBytes: number;
+  bufferedAmount: number;
+  maxBufferedAmount: number;
+  droppedFrames: number;
+  transport: "none" | "webrtc" | "relay";
+}
