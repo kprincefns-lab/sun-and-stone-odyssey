@@ -3665,6 +3665,7 @@ export class MetroidvaniaEngine {
     for (let i = 0; i < 2; i++) {
       const cp = snap.p[i];
       const pl = this.players[i];
+      const wasInactive = !pl.active;
       pl.active = cp.a === 1;
       pl.hp = cp.hp;
       pl.maxHp = cp.mhp;
@@ -3685,7 +3686,7 @@ export class MetroidvaniaEngine {
       }
 
       // Snap position cleanly on room change or first join
-      if (changedRoom || !pl.active || Math.hypot(cp.x - pl.x, cp.y - pl.y) > 220) {
+      if (changedRoom || wasInactive || Math.hypot(cp.x - pl.x, cp.y - pl.y) > 220) {
         pl.x = cp.x;
         pl.y = cp.y;
         pl.vx = cp.vx;
@@ -3846,7 +3847,12 @@ export class MetroidvaniaEngine {
 
     // 1. Local 60 FPS Client-Side Prediction for Player 2 (Guest's own hero!)
     const p2 = this.players[1];
-    if (p2.active && !p2.downed && p2.pvpStaggerTimer <= 0 && this.duelState.phase === "fighting") {
+    const canMoveGuest =
+      p2.active &&
+      !p2.downed &&
+      p2.pvpStaggerTimer <= 0 &&
+      (this.pvpMode !== "duel" || this.duelState.phase === "fighting");
+    if (canMoveGuest) {
       if (p2.coyoteTimer > 0) p2.coyoteTimer = Math.max(0, p2.coyoteTimer - dt);
       if (p2.slideTimer > 0) p2.slideTimer = Math.max(0, p2.slideTimer - dt);
       if (p2.dashTimer > 0) p2.dashTimer = Math.max(0, p2.dashTimer - dt);

@@ -113,6 +113,15 @@ function getRawDataChannel(conn: DataConnection | null): RTCDataChannel | null {
   return (conn as unknown as { dataChannel?: RTCDataChannel }).dataChannel ?? null;
 }
 
+const PEER_ICE_CONFIG = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "stun:stun2.l.google.com:19302" },
+    { urls: "stun:stun.cloudflare.com:3478" },
+  ],
+};
+
 export class CoopManager {
   public role: CoopRole = "solo";
   public roomCode = "";
@@ -120,10 +129,15 @@ export class CoopManager {
   public transport: CoopTransport = "none";
 
   private peer: Peer | null = null;
-  // Dual-channel WebRTC: rtConn (unreliable/unordered JSON for 20Hz snaps & 30Hz inputs) + evConn (reliable JSON for discrete events)
+  // Dual-channel WebRTC:
+  //   rtConn (unreliable/unordered JSON for 20Hz snaps & 30Hz inputs)
+  //   evConn (reliable JSON for discrete events & button taps)
+  // Full bidirectional fallback across both channels guarantees zero black holes on strict mobile NATs!
   private rtConn: DataConnection | null = null;
   private evConn: DataConnection | null = null;
 
+  private fallbackConnTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryGuestTimer: ReturnType<typeof setTimeout> | null = null;
   private relayTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private latestSnapshotToSend: CompactSnapshot | null = null;
@@ -135,6 +149,7 @@ export class CoopManager {
 
   // Out-of-order guard for unordered UDP/SCTP packets
   private lastRecvSnapTick = -1;
+  private hasAppliedP2ActiveSnap = false;
   private lastRecvInputSeq = -1;
 
   // Mutable live netcode telemetry (read by throttled 4-5 Hz HUD & QA, never calls setState per packet!)
@@ -199,8 +214,20 @@ export class CoopManager {
     this.avgSnapBytes = Math.round(this.snapBytesTotal / this.snapCount);
   }
 
+  private getActiveRealtimeConn(): DataConnection | null {
+    if (this.rtConn?.open) return this.rtConn;
+    if (this.evConn?.open) return this.evConn;
+    return null;
+  }
+
+  private getActiveReliableConn(): DataConnection | null {
+    if (this.evConn?.open) return this.evConn;
+    if (this.rtConn?.open) return this.rtConn;
+    return null;
+  }
+
   public getTelemetry(fps: number, minFps: number): NetTelemetry {
-    const dc = getRawDataChannel(this.rtConn);
+    const dc = getRawDataChannel(this.getActiveRealtimeConn());
     if (dc) {
       this.lastBufferedAmount = dc.bufferedAmount;
       if (dc.bufferedAmount > this.maxBufferedAmount) {
@@ -236,7 +263,7 @@ export class CoopManager {
     this.lastRecvInputSeq = -1;
     this.emitStatus("Hosting room — scan QR to join!");
 
-    // 1. Register room on fallback relay immediately so local / strict-NAT guests join in <100ms
+    // 1. Register room on fallback relay immediately so same-origin guests join in <100ms
     try {
       await fetch("/api/coop", {
         method: "POST",
@@ -252,7 +279,7 @@ export class CoopManager {
       // ignore if offline
     }
 
-    // 2. Start PeerJS Dual-Channel WebRTC Host
+    // 2. Start PeerJS WebRTC Host with multi-STUN ICE config
     this.initPeerJsHost(this.roomCode);
 
     // 3. Fallback relay loop (automatically stops the moment WebRTC connects)
@@ -265,7 +292,7 @@ export class CoopManager {
     try {
       const { default: PeerCtor } = await import("peerjs");
       const peerId = `sunstone-v1-${code.toLowerCase()}`;
-      const peer = new PeerCtor(peerId, { debug: 0 });
+      const peer = new PeerCtor(peerId, { debug: 0, config: PEER_ICE_CONFIG });
       this.peer = peer;
 
       peer.on("connection", (connection) => {
@@ -286,22 +313,31 @@ export class CoopManager {
           this.rtConn = connection;
         }
 
-        connection.on("open", () => {
+        const handleOpen = () => {
           const wasConnected = this.connected && this.transport === "webrtc";
           this.connected = true;
           this.transport = "webrtc";
           this.stopRelayLoop();
           this.startPingLoop();
           if (!wasConnected) {
+            this.lastRecvInputSeq = -1;
             this.emitStatus("Player 2 connected via WebRTC P2P!");
             this.onPeerConnectChange(true);
           }
-          if (isEventChan && this.latestProgressEvent) {
-            this.safeSendReliable({ t: "e", p: this.latestProgressEvent });
-          } else if (!isEventChan && this.latestSnapshotToSend) {
-            this.sendCompactSnapshot(this.latestSnapshotToSend);
+          // Always hydrate the newly opened channel immediately so Guest sees P1 & P2 right away!
+          if (this.latestProgressEvent) {
+            this.sendOnConn(connection, { t: "e", p: this.latestProgressEvent });
           }
-        });
+          if (this.latestSnapshotToSend) {
+            this.sendOnConn(connection, { t: "s", p: this.latestSnapshotToSend });
+          }
+        };
+
+        if (connection.open) {
+          handleOpen();
+        } else {
+          connection.on("open", handleOpen);
+        }
 
         connection.on("data", (raw) => {
           const msg = raw as WirePacket;
@@ -311,20 +347,20 @@ export class CoopManager {
             this.recordBytes(bytes);
             const inp = unpackInput(msg.p);
             const discrete = hasDiscreteInputFlag(inp);
-            // Drop out-of-order continuous frames on unordered channel; never drop discrete button pulses!
-            if (!discrete && msg.p.q <= this.lastRecvInputSeq) return;
-            if (msg.p.q > this.lastRecvInputSeq) this.lastRecvInputSeq = msg.p.q;
+            // Drop out-of-order continuous frames on unordered channel, while allowing Guest reload seq resets!
+            const seqReset = this.lastRecvInputSeq - msg.p.q > 60;
+            if (!discrete && !seqReset && msg.p.q <= this.lastRecvInputSeq) return;
+            if (seqReset || msg.p.q > this.lastRecvInputSeq) this.lastRecvInputSeq = msg.p.q;
             this.onGuestInput(inp);
           } else if (msg.t === "r") {
             if (this.latestProgressEvent) {
-              this.safeSendReliable({ t: "e", p: this.latestProgressEvent });
+              this.sendOnConn(connection, { t: "e", p: this.latestProgressEvent });
             }
             if (this.latestSnapshotToSend) {
-              this.sendCompactSnapshot(this.latestSnapshotToSend);
+              this.sendOnConn(connection, { t: "s", p: this.latestSnapshotToSend });
             }
           } else if (msg.t === "p") {
-            // Instant pong reply for accurate RTT measurement
-            this.safeSendUnreliable({ t: "o", ts: msg.ts });
+            this.sendOnConn(connection, { t: "o", ts: msg.ts });
           } else if (msg.t === "o") {
             this.pingMs = Math.max(1, Math.round(performance.now() - msg.ts));
           }
@@ -337,7 +373,7 @@ export class CoopManager {
           if (isEventChan && this.evConn === connection) {
             this.evConn = null;
           }
-          if (this.transport === "webrtc" && !this.rtConn && !this.evConn) {
+          if (this.transport === "webrtc" && !this.rtConn?.open && !this.evConn?.open) {
             this.connected = false;
             this.stopPingLoop();
             this.onPeerConnectChange(false);
@@ -416,9 +452,10 @@ export class CoopManager {
     this.connected = false;
     this.transport = "none";
     this.lastRecvSnapTick = -1;
+    this.hasAppliedP2ActiveSnap = false;
     this.emitStatus(`Connecting to ${this.roomCode}...`);
 
-    // 1. Instant same-origin relay handshake (<100ms join)
+    // 1. Instant same-origin relay handshake (<100ms join when on same server instance)
     let relayJoined = false;
     try {
       const res = await fetch("/api/coop", {
@@ -440,95 +477,159 @@ export class CoopManager {
         }
       }
     } catch {
-      // fall through to PeerJS WebRTC
+      // On Vercel serverless multi-instance, PeerJS WebRTC connects directly cross-phone!
     }
 
-    // 2. Initiate Dual-Channel PeerJS WebRTC P2P connection (upgrades cleanly for cross-phone play)
-    this.initPeerJsGuest(this.roomCode, relayJoined);
+    // 2. Initiate resilient PeerJS WebRTC P2P connection (primary unordered `rt`, then secondary reliable `ev`)
+    this.initPeerJsGuest(this.roomCode, relayJoined, 0);
   }
 
-  private async initPeerJsGuest(code: string, alreadyOnRelay: boolean) {
+  private async initPeerJsGuest(code: string, alreadyOnRelay: boolean, attempt: number) {
     try {
       const { default: PeerCtor } = await import("peerjs");
-      const peer = new PeerCtor({ debug: 0 });
+      const peer = new PeerCtor({ debug: 0, config: PEER_ICE_CONFIG });
       this.peer = peer;
 
       peer.on("open", () => {
+        if (this.peer !== peer || this.role !== "guest") return;
         const targetId = `sunstone-v1-${code.toLowerCase()}`;
 
-        // Channel 1: Unordered, Unreliable JSON DataChannel for 20Hz state & 30Hz continuous inputs (zero head-of-line stalling!)
+        const attachGuestConn = (conn: DataConnection, isEventChan: boolean) => {
+          const onConnOpen = () => {
+            if (this.peer !== peer || this.role !== "guest") return;
+            const firstWebRtc = this.transport !== "webrtc";
+            this.connected = true;
+            this.transport = "webrtc";
+            this.stopRelayLoop();
+            this.startPingLoop();
+            if (this.fallbackConnTimer) {
+              clearTimeout(this.fallbackConnTimer);
+              this.fallbackConnTimer = null;
+            }
+            if (firstWebRtc) {
+              this.emitStatus(`Connected to ${code} via WebRTC P2P!`);
+              this.onPeerConnectChange(true);
+            }
+            // Immediately request fresh progress + snapshot from Host
+            this.sendOnConn(conn, { t: "r" });
+
+            // Sequentially open secondary reliable `ev` channel AFTER `rt` is open (zero parallel ICE race!)
+            if (!isEventChan && !this.evConn) {
+              try {
+                const ev = peer.connect(targetId, {
+                  label: "ev",
+                  reliable: true,
+                  serialization: "json",
+                });
+                this.evConn = ev;
+                attachGuestConn(ev, true);
+              } catch {
+                // `rt` handles all traffic cleanly if secondary channel cannot open
+              }
+            }
+          };
+
+          if (conn.open) {
+            onConnOpen();
+          } else {
+            conn.on("open", onConnOpen);
+          }
+
+          conn.on("data", (raw) => {
+            const msg = raw as WirePacket;
+            if (!msg || typeof msg !== "object") return;
+            if (this.transport !== "webrtc") {
+              this.connected = true;
+              this.transport = "webrtc";
+              this.stopRelayLoop();
+              this.startPingLoop();
+              this.emitStatus(`Connected to ${code} via WebRTC P2P!`);
+              this.onPeerConnectChange(true);
+            }
+            if (msg.t === "s" && msg.p) {
+              const bytes = JSON.stringify(msg).length;
+              this.recordBytes(bytes);
+              this.recordSnapSize(bytes);
+              this.handleIncomingSnapshot(msg.p);
+            } else if (msg.t === "e" && msg.p) {
+              this.recordBytes(JSON.stringify(msg).length);
+              this.onDiscreteEvent(msg.p);
+            } else if (msg.t === "p") {
+              this.sendOnConn(conn, { t: "o", ts: msg.ts });
+            } else if (msg.t === "o") {
+              this.pingMs = Math.max(1, Math.round(performance.now() - msg.ts));
+            }
+          });
+
+          conn.on("close", () => {
+            if (!isEventChan && this.rtConn === conn) this.rtConn = null;
+            if (isEventChan && this.evConn === conn) this.evConn = null;
+            if (this.transport === "webrtc" && !this.rtConn?.open && !this.evConn?.open) {
+              this.transport = "relay";
+              this.stopPingLoop();
+              this.startGuestRelayLoop();
+              this.emitStatus("Reconnecting via Live Sync...");
+            }
+          });
+
+          conn.on("error", () => {
+            // If unordered `rt` fails on a strict mobile browser/NAT, immediately open reliable `ev`!
+            if (!isEventChan && !this.evConn && this.peer === peer && this.role === "guest") {
+              try {
+                const ev = peer.connect(targetId, {
+                  label: "ev",
+                  reliable: true,
+                  serialization: "json",
+                });
+                this.evConn = ev;
+                attachGuestConn(ev, true);
+              } catch {}
+            }
+          });
+        };
+
+        // Open 1 primary unordered/unreliable `rt` channel first (no simultaneous SDP/ICE collision!)
         const rt = peer.connect(targetId, {
           label: "rt",
           reliable: false,
           serialization: "json",
         });
         this.rtConn = rt;
+        attachGuestConn(rt, false);
 
-        // Channel 2: Reliable JSON DataChannel ONLY for discrete events (DUEL_KO, ARTIFACT_FOUND, WEAPON_DROP, MODE_CHANGE, button taps)
-        const ev = peer.connect(targetId, {
-          label: "ev",
-          reliable: true,
-          serialization: "json",
-        });
-        this.evConn = ev;
-
-        rt.on("open", () => {
-          this.connected = true;
-          this.startPingLoop();
-          try {
-            rt.send({ t: "r" } as WirePacket);
-          } catch {}
-        });
-
-        ev.on("open", () => {
-          try {
-            ev.send({ t: "r" } as WirePacket);
-          } catch {}
-        });
-
-        rt.on("data", (raw) => {
-          const msg = raw as WirePacket;
-          if (!msg || typeof msg !== "object") return;
-          if (msg.t === "s" && msg.p) {
-            const bytes = JSON.stringify(msg).length;
-            this.recordBytes(bytes);
-            this.recordSnapSize(bytes);
-            if (this.transport !== "webrtc") {
-              this.connected = true;
-              this.transport = "webrtc";
-              this.stopRelayLoop();
-              this.emitStatus(`Connected to ${code} via WebRTC P2P!`);
-              this.onPeerConnectChange(true);
-            }
-            this.handleIncomingSnapshot(msg.p);
-          } else if (msg.t === "p") {
-            this.safeSendUnreliable({ t: "o", ts: msg.ts });
-          } else if (msg.t === "o") {
-            this.pingMs = Math.max(1, Math.round(performance.now() - msg.ts));
+        // Safety fallback: if `rt` hasn't opened within 3s on strict mobile NAT, also try reliable `ev`!
+        this.fallbackConnTimer = setTimeout(() => {
+          this.fallbackConnTimer = null;
+          if (this.peer === peer && this.role === "guest" && !this.rtConn?.open && !this.evConn) {
+            try {
+              const ev = peer.connect(targetId, {
+                label: "ev",
+                reliable: true,
+                serialization: "json",
+              });
+              this.evConn = ev;
+              attachGuestConn(ev, true);
+            } catch {}
           }
-        });
-
-        ev.on("data", (raw) => {
-          const msg = raw as WirePacket;
-          if (!msg || typeof msg !== "object") return;
-          if (msg.t === "e" && msg.p) {
-            this.recordBytes(JSON.stringify(msg).length);
-            this.onDiscreteEvent(msg.p);
-          }
-        });
-
-        rt.on("close", () => {
-          if (this.transport === "webrtc") {
-            this.transport = "relay";
-            this.stopPingLoop();
-            this.startGuestRelayLoop();
-            this.emitStatus("Reconnecting via Live Sync...");
-          }
-        });
+        }, 3000);
       });
 
       peer.on("error", () => {
-        if (!alreadyOnRelay && !this.connected) {
+        if (this.peer !== peer || this.role !== "guest") return;
+        if (!this.connected && attempt < 5) {
+          this.emitStatus(`Searching for ${code} (retry ${attempt + 1})...`);
+          this.retryGuestTimer = setTimeout(() => {
+            this.retryGuestTimer = null;
+            if (this.role === "guest" && !this.connected) {
+              try {
+                peer.destroy();
+              } catch {}
+              this.rtConn = null;
+              this.evConn = null;
+              this.initPeerJsGuest(code, alreadyOnRelay, attempt + 1);
+            }
+          }, 2000);
+        } else if (!alreadyOnRelay && !this.connected) {
           this.emitStatus(`Searching for ${code}...`);
           this.startGuestRelayLoop();
         }
@@ -539,10 +640,18 @@ export class CoopManager {
   }
 
   private handleIncomingSnapshot(snap: CompactSnapshot) {
-    // Discard stale out-of-order UDP packets from unordered channel!
-    if (snap.t <= this.lastRecvSnapTick && this.lastRecvSnapTick - snap.t < 120) {
+    // Always accept the first snapshot that marks P2 active (even if Host was paused at tick 0 on QR modal!)
+    const isInitialActivation = !this.hasAppliedP2ActiveSnap && snap.p?.[1]?.a === 1;
+    // Discard stale out-of-order UDP packets from unordered channel (while allowing tick wrap/reset)
+    if (
+      !isInitialActivation &&
+      this.lastRecvSnapTick >= 0 &&
+      snap.t <= this.lastRecvSnapTick &&
+      this.lastRecvSnapTick - snap.t < 120
+    ) {
       return;
     }
+    if (snap.p?.[1]?.a === 1) this.hasAppliedP2ActiveSnap = true;
     this.lastRecvSnapTick = snap.t;
     this.onCompactSnapshot(snap);
   }
@@ -595,23 +704,23 @@ export class CoopManager {
     }, 50); // 20 Hz relay fallback
   }
 
-  private safeSendUnreliable(pkt: WirePacket): number {
-    if (!this.rtConn?.open) return 0;
-    const dc = getRawDataChannel(this.rtConn);
+  private sendOnConn(conn: DataConnection | null, pkt: WirePacket, checkBackpressure = false): number {
+    if (!conn?.open) return 0;
+    const dc = getRawDataChannel(conn);
     if (dc) {
       this.lastBufferedAmount = dc.bufferedAmount;
       if (dc.bufferedAmount > this.maxBufferedAmount) {
         this.maxBufferedAmount = dc.bufferedAmount;
       }
       // Hard Backpressure Guard: drop stale realtime frame if send queue > 16 KB!
-      if (dc.bufferedAmount > BACKPRESSURE_LIMIT_BYTES) {
+      if (checkBackpressure && dc.bufferedAmount > BACKPRESSURE_LIMIT_BYTES) {
         this.droppedFrames++;
         return 0;
       }
     }
     try {
       const approxBytes = JSON.stringify(pkt).length;
-      this.rtConn.send(pkt);
+      conn.send(pkt);
       this.recordBytes(approxBytes);
       return approxBytes;
     } catch {
@@ -619,23 +728,13 @@ export class CoopManager {
     }
   }
 
-  private safeSendReliable(pkt: WirePacket) {
-    const target = this.evConn?.open ? this.evConn : this.rtConn?.open ? this.rtConn : null;
-    if (!target) return;
-    try {
-      const approxBytes = JSON.stringify(pkt).length;
-      target.send(pkt);
-      this.recordBytes(approxBytes);
-    } catch {}
-  }
-
   public sendCompactSnapshot(snap: CompactSnapshot) {
     this.latestSnapshotToSend = snap;
-    if (this.role === "host" && this.rtConn?.open) {
-      const bytes = this.safeSendUnreliable({ t: "s", p: snap });
+    const conn = this.getActiveRealtimeConn();
+    if (this.role === "host" && conn) {
+      const bytes = this.sendOnConn(conn, { t: "s", p: snap }, true);
       if (bytes > 0) this.recordSnapSize(bytes);
     } else if (this.role === "host") {
-      // Track snapshot byte size even on relay so telemetry stays accurate
       this.recordSnapSize(JSON.stringify({ t: "s", p: snap }).length);
     }
   }
@@ -645,8 +744,9 @@ export class CoopManager {
       this.latestProgressEvent = ev;
     }
     if (this.role !== "host") return;
-    if (this.transport === "webrtc" && (this.evConn?.open || this.rtConn?.open)) {
-      this.safeSendReliable({ t: "e", p: ev });
+    const conn = this.getActiveReliableConn();
+    if (conn) {
+      this.sendOnConn(conn, { t: "e", p: ev }, false);
     } else {
       this.pendingRelayEvents.push(ev);
       if (this.pendingRelayEvents.length > 24) this.pendingRelayEvents.shift();
@@ -658,25 +758,23 @@ export class CoopManager {
     this.latestInputToSend = compact;
     const isDiscrete = hasDiscreteInputFlag(inp);
 
-    if (this.role === "guest" && this.transport === "webrtc") {
-      if (isDiscrete && this.evConn?.open) {
-        // Send discrete button taps over reliable channel so jumps/strikes/slides never drop!
-        this.safeSendReliable({ t: "i", p: compact });
-      } else if (this.rtConn?.open) {
-        // Send continuous 30Hz analog stick state over unreliable/unordered channel with backpressure guard!
-        this.safeSendUnreliable({ t: "i", p: compact });
+    if (this.role === "guest") {
+      const target = isDiscrete ? this.getActiveReliableConn() : this.getActiveRealtimeConn();
+      if (target) {
+        this.sendOnConn(target, { t: "i", p: compact }, !isDiscrete);
+      } else if (isDiscrete) {
+        this.pendingGuestInputBuffer.push(compact);
+        if (this.pendingGuestInputBuffer.length > 15) this.pendingGuestInputBuffer.shift();
       }
-    } else if (this.role === "guest" && isDiscrete) {
-      this.pendingGuestInputBuffer.push(compact);
-      if (this.pendingGuestInputBuffer.length > 15) this.pendingGuestInputBuffer.shift();
     }
   }
 
   private startPingLoop() {
     this.stopPingLoop();
     this.pingTimer = setInterval(() => {
-      if (this.transport === "webrtc" && this.rtConn?.open) {
-        this.safeSendUnreliable({ t: "p", ts: performance.now() });
+      const conn = this.getActiveRealtimeConn();
+      if (conn) {
+        this.sendOnConn(conn, { t: "p", ts: performance.now() }, true);
       }
     }, 1000);
   }
@@ -698,6 +796,14 @@ export class CoopManager {
   public disconnect() {
     this.stopRelayLoop();
     this.stopPingLoop();
+    if (this.fallbackConnTimer) {
+      clearTimeout(this.fallbackConnTimer);
+      this.fallbackConnTimer = null;
+    }
+    if (this.retryGuestTimer) {
+      clearTimeout(this.retryGuestTimer);
+      this.retryGuestTimer = null;
+    }
     if (this.rtConn) {
       try {
         this.rtConn.close();
@@ -721,6 +827,7 @@ export class CoopManager {
     this.connected = false;
     this.transport = "none";
     this.lastRecvSnapTick = -1;
+    this.hasAppliedP2ActiveSnap = false;
     this.lastRecvInputSeq = -1;
     this.pingMs = 0;
     this.kbps = 0;

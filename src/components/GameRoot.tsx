@@ -324,12 +324,19 @@ export function GameRoot() {
       },
       onPeerConnectChange: (connected) => {
         if (coop.role === "host") {
+          if (connected) {
+            // Immediately unpause Host (even if QR modal was open!) so snapshots advance immediately
+            pausedRef.current = false;
+          }
           engine.setPlayer2Active(connected);
           if (connected) {
-            // Immediately hydrate Guest with full progress & initial compact snapshot
+            engine.tick++;
             coop.sendDiscreteEvent(engine.getProgressSyncEvent());
             coop.sendCompactSnapshot(engine.getCompactSnapshot());
           }
+        } else if (coop.role === "guest") {
+          // Activate Player 2 immediately on Guest connect so local prediction & camera work right away
+          engine.setPlayer2Active(connected);
         }
       },
     });
