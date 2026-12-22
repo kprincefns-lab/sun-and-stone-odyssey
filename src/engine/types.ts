@@ -136,8 +136,11 @@ export interface PlayerState {
   atkAnimDuration: number;
   atkDir: "front" | "down" | "up";
   attackDir: AttackMoveDir;
-  comboStep: 0 | 1 | 2 | 3;
+  comboStep: 0 | 1 | 2 | 3 | 4;
   comboWindowTimer: number;
+  flurryHitsLeft?: number;
+  flurryTimer?: number;
+  downwardTransitionLock: number;
   animState: AnimState;
   animProgress: number;
   isSprinting: boolean;
@@ -271,9 +274,27 @@ export interface SlashArc {
   glowColor: string;
   timer: number;
   maxTimer: number;
-  comboStep?: 0 | 1 | 2 | 3;
+  comboStep?: 0 | 1 | 2 | 3 | 4;
   weaponId?: string;
   weaponStyle?: "cleave" | "thrust" | "heavy" | "flurry" | "ranged" | "bow";
+  vfxKind?:
+    | "default"
+    | "polearm_sweep"
+    | "polearm_360"
+    | "polearm_slam"
+    | "macuahuitl_chop"
+    | "macuahuitl_rip"
+    | "macuahuitl_exec"
+    | "iklwa_thrust"
+    | "iklwa_flurry"
+    | "iklwa_lunge"
+    | "dagger_fast"
+    | "dagger_cross"
+    | "dagger_spindash"
+    | "shango_cleave"
+    | "shango_thunder"
+    | "mambele_arc"
+    | "mambele_throw";
   isPogo?: boolean;
   isEnemy?: boolean;
 }
@@ -373,7 +394,7 @@ export interface CompactPlayer {
   f: 1 | -1; // facing
   st: AnimState; // animState
   ap: number; // animProgress (0..100 integer)
-  cs: 0 | 1 | 2 | 3; // comboStep
+  cs: 0 | 1 | 2 | 3 | 4; // comboStep (1-4 for weapon-specific combo trees)
   sl: 0 | 1; // isSliding
   sp: 0 | 1; // isSprinting
   dn: 0 | 1; // downed

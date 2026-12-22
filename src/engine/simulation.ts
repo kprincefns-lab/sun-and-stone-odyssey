@@ -21,8 +21,15 @@ import {
 import { ARTIFACTS, LORE_TABLETS } from "@/data/artifactsLore";
 import { soundEngine } from "./audio";
 import { getEnemyMoveset } from "./enemyRigs";
+import {
+  applyCeilingPopUpBoost,
+  computeCeilingPopUpEntry,
+  detectPlayerRoomExit,
+  findVerticalShaftSpan,
+} from "./roomTransition";
 import { loadProgress, saveProgress, type SavedProgress } from "./saveSystem";
 import { getWeaponAnimStyle } from "./skeletonRig";
+import { getWeaponComboHit, getWeaponComboTree, type ComboStepNum } from "./weaponCombos";
 import {
   emptyInput,
   type AttackMoveDir,
@@ -216,6 +223,7 @@ export class MetroidvaniaEngine {
       attackDir: "forward",
       comboStep: 0,
       comboWindowTimer: 0,
+      downwardTransitionLock: 0,
       animState: "IDLE",
       animProgress: 0,
       isSprinting: false,
@@ -799,6 +807,7 @@ export class MetroidvaniaEngine {
     if (p.atkBufferTimer > 0) p.atkBufferTimer = Math.max(0, p.atkBufferTimer - dt);
     if (p.parryBufferTimer > 0) p.parryBufferTimer = Math.max(0, p.parryBufferTimer - dt);
     if (p.dropThroughTimer > 0) p.dropThroughTimer = Math.max(0, p.dropThroughTimer - dt);
+    if (p.downwardTransitionLock > 0) p.downwardTransitionLock = Math.max(0, p.downwardTransitionLock - dt);
     if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
     if (p.slideCooldown > 0) p.slideCooldown = Math.max(0, p.slideCooldown - dt);
     if (p.airHangTimer > 0) p.airHangTimer = Math.max(0, p.airHangTimer - dt);
@@ -820,6 +829,38 @@ export class MetroidvaniaEngine {
     if (p.comboWindowTimer > 0) {
       p.comboWindowTimer = Math.max(0, p.comboWindowTimer - dt);
       if (p.comboWindowTimer === 0) p.comboStep = 0;
+    }
+    // Zulu Iklwa Hit 2: rapid 3-hit triple-jab flurry (fires 2 extra micro-jabs over 220ms pushing enemies back)
+    if ((p.flurryHitsLeft ?? 0) > 0) {
+      p.flurryTimer = (p.flurryTimer ?? 0) - dt;
+      if (p.flurryTimer <= 0) {
+        p.flurryHitsLeft = (p.flurryHitsLeft ?? 1) - 1;
+        p.flurryTimer = 0.072;
+        const fw = WEAPONS[p.primary.id] ?? WEAPONS.zulu_iklwa;
+        const jabDmg = Math.max(6, Math.round(getWeaponDamage(fw, p.primary.rarity) * 0.44));
+        const jabX = p.x + p.facing * (fw.range * 0.65);
+        const jabY = p.y - 28;
+        p.vx += p.facing * 55;
+        soundEngine.playSfx("slash_spear", 0.44);
+        this.spawnBurst(jabX + p.facing * 14, jabY + (Math.random() - 0.5) * 14, "#FFE27A", 5);
+        for (const e of this.enemies) {
+          if (e.dead) continue;
+          if (Math.abs(e.x - jabX) < fw.range * 0.78 + e.w * 0.4 && Math.abs(e.y - e.h * 0.5 - jabY) < 48 + e.h * 0.4) {
+            this.damageEnemy(e, jabDmg, fw.affix, p.id, p.x, false);
+            if (!e.isBoss) e.vx = p.facing * 235;
+            this.impactStarbursts.push({
+              x: (p.x + e.x) * 0.5 + p.facing * 10,
+              y: e.y - e.h * 0.5 + (Math.random() - 0.5) * 16,
+              color: "#FFE27A",
+              coreColor: "#FFFFFF",
+              radius: 20,
+              rot: Math.random() * Math.PI,
+              timer: 0.1,
+              maxTimer: 0.1,
+            });
+          }
+        }
+      }
     }
     if (p.launchTimer > 0) p.launchTimer = Math.max(0, p.launchTimer - dt);
     if (p.flipTimer > 0) p.flipTimer = Math.max(0, p.flipTimer - dt);
@@ -1314,11 +1355,14 @@ export class MetroidvaniaEngine {
       const analogFrac = wantsSprint ? Math.sign(inp.moveX) : Math.max(-1, Math.min(1, inp.moveX / 0.72));
       const targetVx = absMove > 0.15 ? analogFrac * topSpeed : 0;
 
-      // Preserve Wave-Dash / Slide-Jump horizontal momentum cleanly in mid-air!
+      // Preserve Wave-Dash / Slide-Jump horizontal momentum AND Silksong Ceiling Pop-Up landing arc cleanly in mid-air!
+      const preservingCeilingPopUp = !p.onGround && p.downwardTransitionLock > 0 && absMove <= 0.15;
       const preservingWaveDash = !p.onGround && Math.abs(p.vx) > topSpeed && Math.sign(p.vx) === inputDir;
-      const accel = p.skidTimer > 0 ? 3200 : p.onGround ? 2700 : preservingWaveDash ? 260 : 1880;
-      if (p.vx < targetVx) p.vx = Math.min(targetVx, p.vx + accel * dt);
-      else if (p.vx > targetVx) p.vx = Math.max(targetVx, p.vx - accel * dt);
+      if (!preservingCeilingPopUp) {
+        const accel = p.skidTimer > 0 ? 3200 : p.onGround ? 2700 : preservingWaveDash ? 260 : 1880;
+        if (p.vx < targetVx) p.vx = Math.min(targetVx, p.vx + accel * dt);
+        else if (p.vx > targetVx) p.vx = Math.max(targetVx, p.vx - accel * dt);
+      }
 
       p.isSprinting = wantsSprint && Math.abs(p.vx) >= WALK_SPEED * 1.06 && p.skidTimer <= 0;
 
@@ -1351,8 +1395,14 @@ export class MetroidvaniaEngine {
         }
       }
 
-      // Variable jump height cut (never damp knockback / uppercut launcher pops!)
-      if (!inp.jumpHeld && p.vy < -180 && p.airHangTimer <= 0 && p.hurtFlash <= 0) {
+      // Variable jump height cut (never damp knockback / uppercut launcher pops / ceiling pop-up boosts!)
+      if (
+        !inp.jumpHeld &&
+        p.vy < -180 &&
+        p.airHangTimer <= 0 &&
+        p.hurtFlash <= 0 &&
+        p.downwardTransitionLock <= 0
+      ) {
         p.vy *= 0.55;
       }
 
@@ -1574,12 +1624,16 @@ export class MetroidvaniaEngine {
         p.animState = "UP_SLASH";
       } else if (p.atkDir === "down" || p.attackDir === "down") {
         p.animState = "AERIAL_POGO";
+      } else if (p.comboStep === 4) {
+        p.animState = "COMBO_4";
       } else if (p.comboStep === 3) {
         p.animState = "COMBO_3";
-      } else if (!p.onGround) {
+      } else if (!p.onGround && p.comboStep === 0) {
         p.animState = "AERIAL_SLASH";
       } else if (p.comboStep === 2) {
         p.animState = "COMBO_2";
+      } else if (!p.onGround) {
+        p.animState = "AERIAL_SLASH";
       } else {
         p.animState = "COMBO_1";
       }
@@ -1820,10 +1874,11 @@ export class MetroidvaniaEngine {
     p.attackDir = attackDir;
     p.activeWeaponDisplay = p.primary.id;
 
-    // Rhythmic 3-hit ground combo sequencing + Slide-Uppercut / Dash-Lunge / Up-Slash
+    // Weapon-specific combo tree sequencing (2-hit, 3-hit, or 4-hit) + Slide-Uppercut / Dash-Lunge / Up-Slash
     let comboMult = 1.0;
     let isFinisher = false;
     let isUpwardLift = isSlideUppercut || isUpSlash;
+    let hitDef: ReturnType<typeof getWeaponComboHit> | null = null;
 
     if (isSlideUppercut) {
       p.comboStep = 2;
@@ -1840,58 +1895,81 @@ export class MetroidvaniaEngine {
       p.atkCooldown = Math.max(0.22, weapon.cooldown * 0.85);
       comboMult = 1.25;
     } else if (p.onGround && attackDir === "forward") {
-      const nextStep = (p.comboWindowTimer > 0 ? (p.comboStep % 3) + 1 : 1) as 1 | 2 | 3;
+      const tree = getWeaponComboTree(weapon.id);
+      const nextStep = (p.comboWindowTimer > 0 ? (p.comboStep % tree.maxHits) + 1 : 1) as ComboStepNum;
+      hitDef = getWeaponComboHit(weapon.id, nextStep);
       p.comboStep = nextStep;
-      p.comboWindowTimer = nextStep === 3 ? 0.35 : 0.72;
-
-      if (nextStep === 1) {
-        p.atkAnimDuration = Math.max(0.22, weapon.cooldown * 0.88);
-        p.atkCooldown = weapon.cooldown * 0.85;
-        p.vx += p.facing * 95;
-        comboMult = 1.0;
-      } else if (nextStep === 2) {
-        p.atkAnimDuration = Math.max(0.24, weapon.cooldown * 0.92);
-        p.atkCooldown = weapon.cooldown * 0.88;
-        p.vx += p.facing * 115;
-        comboMult = 1.15;
-        isUpwardLift = true;
-      } else {
-        // Hit 3: Dramatic leaping overhead finisher slam!
-        p.atkAnimDuration = Math.max(0.34, weapon.cooldown * 1.15);
-        p.atkCooldown = weapon.cooldown * 1.12;
-        p.vx += p.facing * 175;
-        p.vy = -190;
+      p.comboWindowTimer = nextStep === tree.maxHits ? 0.38 : tree.comboWindow;
+      p.atkAnimDuration = hitDef.duration;
+      p.atkAnimTimer = hitDef.duration;
+      p.atkCooldown = hitDef.cooldown;
+      p.vx += p.facing * hitDef.forwardMomentum;
+      if (hitDef.verticalLift) {
+        p.vy = hitDef.verticalLift;
         p.onGround = false;
-        comboMult = 1.55;
-        isFinisher = true;
       }
-      p.atkAnimTimer = p.atkAnimDuration;
+      comboMult = hitDef.damageMult;
+      isFinisher = nextStep === tree.maxHits;
+      isUpwardLift = hitDef.vfxKind === "macuahuitl_rip" || (hitDef.vfxKind === "mambele_arc" && hitDef.step === 2);
+
+      // Zulu Iklwa Hit 2: schedule 2 follow-up rapid jabs for 3-hit flurry in 220ms!
+      if (hitDef.flurryCount && hitDef.flurryCount > 1) {
+        p.flurryHitsLeft = hitDef.flurryCount - 1;
+        p.flurryTimer = 0.072;
+      }
+      // Jade Cenote Twin-Daggers Hit 4: acrobatic spin-dash slicing THROUGH enemies to land behind them!
+      if (hitDef.dashThrough) {
+        p.invulnTimer = Math.max(p.invulnTimer, 0.22);
+        p.vx = p.facing * 490;
+        for (let g = 0; g < 3; g++) {
+          p.afterimages.push({
+            x: p.x - p.facing * g * 14,
+            y: p.y,
+            facing: p.facing,
+            alpha: 0.7 - g * 0.16,
+            color: "#2EE8C8",
+          });
+        }
+      }
     } else {
+      p.comboStep = 0;
       p.atkAnimDuration = Math.max(0.2, weapon.cooldown * 0.85);
       p.atkAnimTimer = p.atkAnimDuration;
       p.atkCooldown = weapon.cooldown;
     }
 
     const slashSfx =
-      isFinisher || isSlideUppercut
-        ? "slash_heavy"
-        : weapon.id === "jade_daggers"
-          ? "slash_dagger"
-          : weapon.id === "zulu_iklwa" || isDashLunge
-            ? "slash_spear"
-            : weapon.id === "shango_oshe" || weapon.id === "benin_halberd" || weapon.id === "lalibela_glaive"
-              ? "slash_heavy"
-              : "slash_macuahuitl";
+      hitDef?.lightningStrike
+        ? "slam"
+        : isFinisher || isSlideUppercut
+          ? "slash_heavy"
+          : weapon.id === "jade_daggers"
+            ? "slash_dagger"
+            : weapon.id === "zulu_iklwa" || isDashLunge
+              ? "slash_spear"
+              : weapon.id === "shango_oshe" || weapon.id === "benin_halberd" || weapon.id === "lalibela_glaive"
+                ? "slash_heavy"
+                : "slash_macuahuitl";
     soundEngine.playSfx(slashSfx, isFinisher || isSlideUppercut ? 0.72 : 0.56);
 
-    const reachMult = isFinisher ? 1.25 : isDashLunge ? 1.32 : isSlideUppercut ? 1.15 : 1.0;
-    const cx =
-      p.x +
-      (attackDir === "down"
-        ? 0
-        : attackDir === "up"
-          ? p.facing * 14
-          : p.facing * (weapon.range * (isDashLunge ? 0.64 : isFinisher ? 0.58 : 0.48)));
+    const reachMult = hitDef
+      ? hitDef.rangeMult
+      : isFinisher
+        ? 1.25
+        : isDashLunge
+          ? 1.32
+          : isSlideUppercut
+            ? 1.15
+            : 1.0;
+    const hitBothSides = !!hitDef?.hitBothSides;
+    const cx = hitBothSides
+      ? p.x
+      : p.x +
+        (attackDir === "down"
+          ? 0
+          : attackDir === "up"
+            ? p.facing * 14
+            : p.facing * (weapon.range * (isDashLunge ? 0.64 : isFinisher ? 0.58 : 0.48) * Math.min(1.3, reachMult)));
     const cy =
       p.y -
       28 +
@@ -1903,8 +1981,8 @@ export class MetroidvaniaEngine {
             ? -22
             : 0);
 
-    const boxHalfW = weapon.range * 0.65 * reachMult;
-    const boxHalfH = attackDir === "forward" || attackDir === "dash_lunge" ? 46 : weapon.range * 0.68;
+    const boxHalfW = hitBothSides ? weapon.range * reachMult : weapon.range * 0.65 * reachMult;
+    const boxHalfH = attackDir === "forward" || attackDir === "dash_lunge" ? 48 : weapon.range * 0.68;
     const meleeId = this.nextMeleeId++;
     p.activeMeleeTimer = 0.14; // 140ms clash/active blade window for crisp PvP Blade Clashes!
     p.activeMeleeId = meleeId;
@@ -1916,55 +1994,119 @@ export class MetroidvaniaEngine {
     };
 
     const wStyle = getWeaponAnimStyle(weapon.id);
+    const vfxColor = hitDef ? hitDef.accentColor : isFinisher || isSlideUppercut ? "#FF8C1A" : weapon.arcColor;
+    const vfxGlow = hitDef ? hitDef.coreColor : isFinisher || isSlideUppercut ? "#FFF8E7" : weapon.glowColor;
+    const vfxDur = hitDef ? hitDef.vfxDuration : isFinisher || isSlideUppercut ? 0.27 : 0.21;
     this.slashArcs.push({
       x: p.x,
       y: p.y - 28,
       facing: p.facing,
       dir: isUpwardLift ? "up" : dir,
       attackDir,
-      radius: weapon.range * (isFinisher ? 1.4 : isDashLunge ? 1.28 : isSlideUppercut ? 1.18 : 1.0),
-      color: isFinisher || isSlideUppercut ? "#FF8C1A" : weapon.arcColor,
-      glowColor: isFinisher || isSlideUppercut ? "#FFF8E7" : weapon.glowColor,
-      timer: isFinisher || isSlideUppercut ? 0.27 : 0.21,
-      maxTimer: isFinisher || isSlideUppercut ? 0.27 : 0.21,
+      radius: weapon.range * (hitDef ? hitDef.arcRadiusMult : isFinisher ? 1.4 : isDashLunge ? 1.28 : isSlideUppercut ? 1.18 : 1.0),
+      color: vfxColor,
+      glowColor: vfxGlow,
+      timer: vfxDur,
+      maxTimer: vfxDur,
       comboStep: p.comboStep,
       weaponId: weapon.id,
       weaponStyle: isDashLunge ? "thrust" : wStyle,
+      vfxKind: hitDef?.vfxKind,
       isPogo,
       isEnemy: false,
     });
 
-    if (isFinisher) {
-      const impactX = p.x + p.facing * 52;
+    // Mambele Hit 3: Boomerang Spin-Throw (220px forward slice + slight inward pull on return catch!)
+    if (hitDef?.boomerangThrow) {
+      const boomDmg = Math.round(getWeaponDamage(weapon, p.primary.rarity) * hitDef.damageMult * 0.9);
+      this.projectiles.push({
+        id: this.nextProjId++,
+        owner: p.id === 1 ? "p1" : "p2",
+        x: p.x + p.facing * 24,
+        y: p.y - 30,
+        vx: p.facing * 610, // reaches ~220px at turnaround (~0.36s)
+        vy: 0,
+        radius: 15,
+        damage: boomDmg,
+        affix: weapon.affix,
+        color: hitDef.accentColor,
+        life: 0.72,
+        maxLife: 0.72,
+        pierce: true,
+        boomerang: true,
+        ricochet: false,
+        originX: p.x,
+        originY: p.y - 30,
+        hitIds: [],
+        bounces: 0,
+      });
+      soundEngine.playSfx("ranged", 0.65);
+      this.spawnBurst(p.x + p.facing * 26, p.y - 30, hitDef.accentColor, 10);
+    }
+
+    // Ground Shockwave / Shango Thunder-Slam VFX & AoE!
+    if (hitDef?.groundShockwave || (isFinisher && !hitDef)) {
+      const impactX = p.x + p.facing * (hitDef?.lightningStrike ? 58 : 52);
+      const shockColor = hitDef?.lightningStrike ? "#38bdf8" : vfxColor;
       this.ringBursts.push({
         x: impactX,
         y: p.y - 2,
-        color: "#FF8C1A",
+        color: shockColor,
         radius: 14,
-        maxRadius: 68,
+        maxRadius: hitDef?.lightningStrike ? 92 : 68,
         flatY: 0.28,
-        timer: 0.34,
-        maxTimer: 0.34,
+        timer: 0.36,
+        maxTimer: 0.36,
         kind: "slam_crack",
       });
-      for (let k = 0; k < 18; k++) {
+      for (let k = 0; k < (hitDef?.lightningStrike ? 24 : 18); k++) {
         this.particles.push({
-          x: impactX + (Math.random() - 0.5) * 26,
-          y: p.y - 4,
-          vx: (Math.random() - 0.5) * 210 + p.facing * 60,
-          vy: -170 - Math.random() * 240,
-          size: 2.5 + Math.random() * 3.2,
-          color: k % 3 === 0 ? "#FFF8E7" : k % 2 === 0 ? "#FF8C1A" : "#fbbf24",
+          x: impactX + (Math.random() - 0.5) * 32,
+          y: p.y - 4 - (hitDef?.lightningStrike && k % 3 === 0 ? Math.random() * 140 : 0),
+          vx: (Math.random() - 0.5) * 230 + p.facing * 60,
+          vy: -170 - Math.random() * 250,
+          size: 2.5 + Math.random() * 3.4,
+          color: k % 3 === 0 ? "#FFF8E7" : k % 2 === 0 ? shockColor : "#fbbf24",
           life: 0.3 + Math.random() * 0.24,
           maxLife: 0.54,
-          gravity: 560,
+          gravity: hitDef?.lightningStrike ? 380 : 560,
           glow: true,
         });
       }
-      this.shakeTimer = Math.max(this.shakeTimer, 0.2);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 7);
-      this.cameraPunchX = p.facing * 4.5;
-      this.cameraPunchY = 2.0;
+      this.shakeTimer = Math.max(this.shakeTimer, hitDef?.lightningStrike ? 0.26 : 0.2);
+      this.shakeIntensity = Math.max(this.shakeIntensity, hitDef?.lightningStrike ? 9 : 7);
+      this.cameraPunchX = p.facing * 4.8;
+      this.cameraPunchY = 2.4;
+
+      // Shango Axe Hit 2: crackling cyan lightning strike + ground AoE shockwave!
+      if (hitDef?.lightningStrike) {
+        soundEngine.playSfx("synergy", 0.72);
+        const thunderDmg = Math.round(getWeaponDamage(weapon, p.primary.rarity) * 0.85);
+        for (const other of this.enemies) {
+          if (other.dead) continue;
+          if (Math.hypot(other.x - impactX, other.y - p.y) < 155) {
+            this.damageEnemy(other, thunderDmg, "shock", p.id, impactX, true);
+            if (!other.isBoss && !other.floating) other.vy = -260;
+          }
+        }
+      }
+    } else if (hitDef?.hitBothSides) {
+      // Benin Halberd / Glaive Hit 2: 360-degree bronze wind-ring spark trail!
+      for (let k = 0; k < 14; k++) {
+        const ang = (k / 14) * Math.PI * 2;
+        this.particles.push({
+          x: p.x + Math.cos(ang) * 48,
+          y: p.y - 28 + Math.sin(ang) * 18,
+          vx: Math.cos(ang) * 150,
+          vy: Math.sin(ang) * 70 - 30,
+          size: 2.4 + Math.random() * 2.2,
+          color: k % 2 === 0 ? "#FFFBEB" : "#fbbf24",
+          life: 0.24,
+          maxLife: 0.24,
+          gravity: 120,
+          glow: true,
+        });
+      }
     } else if (isSlideUppercut || isUpwardLift) {
       // Rising blazing spark plume on Slide-Uppercut / Up-Slash / Hit 2!
       const sparkCount = isSlideUppercut ? 14 : 7;
@@ -1975,24 +2117,24 @@ export class MetroidvaniaEngine {
           vx: p.facing * (45 + Math.random() * 105),
           vy: -200 - Math.random() * 180,
           size: 2.4 + Math.random() * 2.5,
-          color: k % 2 === 0 ? "#FFF8E7" : isSlideUppercut ? "#FF8C1A" : weapon.arcColor,
+          color: k % 2 === 0 ? "#FFF8E7" : isSlideUppercut ? "#FF8C1A" : vfxColor,
           life: 0.24 + Math.random() * 0.18,
           maxLife: 0.42,
           gravity: 220,
           glow: true,
         });
       }
-    } else if (isDashLunge) {
-      for (let k = 0; k < 10; k++) {
+    } else if (isDashLunge || hitDef?.dashThrough) {
+      for (let k = 0; k < 12; k++) {
         this.particles.push({
           x: p.x + p.facing * (16 + Math.random() * 44),
           y: p.y - 28 + (Math.random() - 0.5) * 20,
           vx: p.facing * (180 + Math.random() * 180),
           vy: (Math.random() - 0.5) * 40,
           size: 2.5 + Math.random() * 2,
-          color: k % 2 === 0 ? "#FFF8E7" : "#2dd4bf",
-          life: 0.2,
-          maxLife: 0.2,
+          color: k % 2 === 0 ? "#FFF8E7" : "#2EE8C8",
+          life: 0.22,
+          maxLife: 0.22,
           gravity: 0,
           glow: true,
         });
@@ -2001,8 +2143,8 @@ export class MetroidvaniaEngine {
 
     // Check breakable walls ('B') & pogo spikes
     const room = this.getRoom();
-    const minC = Math.floor((cx - weapon.range * 0.58) / TILE_SIZE);
-    const maxC = Math.floor((cx + weapon.range * 0.58) / TILE_SIZE);
+    const minC = Math.floor((cx - boxHalfW) / TILE_SIZE);
+    const maxC = Math.floor((cx + boxHalfW) / TILE_SIZE);
     const minR = Math.floor((cy - 36) / TILE_SIZE);
     const maxR = Math.floor((cy + 36) / TILE_SIZE);
     let pogoHit = false;
@@ -2051,41 +2193,59 @@ export class MetroidvaniaEngine {
       const hitX = Math.abs(ex - cx) < boxHalfW + e.w * 0.45;
       const hitY = Math.abs(ey - cy) < boxHalfH + e.h * 0.45;
       if (hitX && hitY) {
-        this.damageEnemy(e, dmg, weapon.affix, p.id, p.x, isFinisher || isSlideUppercut || isCrit || weapon.damage >= 34);
+        const isArmored =
+          e.isBoss ||
+          e.kind === "granite_sentinel" ||
+          e.kind === "bronze_leopard";
+        const finalHitDmg =
+          hitDef?.armorPierce && isArmored ? Math.round(dmg * (1 + hitDef.armorPierce)) : dmg;
+
+        this.damageEnemy(
+          e,
+          finalHitDmg,
+          weapon.affix,
+          p.id,
+          p.x,
+          isFinisher || isSlideUppercut || isCrit || weapon.damage >= 34
+        );
         this.impactStarbursts.push({
-          x: (p.x + ex) * 0.5 + p.facing * 12,
+          x: (p.x + ex) * 0.5 + (ex >= p.x ? 10 : -10),
           y: ey + (Math.random() - 0.5) * 14,
-          color: isFinisher || isSlideUppercut ? "#FF8C1A" : weapon.arcColor,
+          color: vfxColor,
           coreColor: "#FFF8E7",
           radius: isFinisher || isSlideUppercut ? 34 : 23,
           rot: Math.random() * Math.PI,
           timer: isFinisher ? 0.16 : 0.12,
           maxTimer: isFinisher ? 0.16 : 0.12,
         });
+        const kbDir = hitBothSides ? (ex >= p.x ? 1 : -1) : p.facing;
         if (isSlideUppercut && !e.isBoss && !e.floating) {
           e.vy = -510; // Pops enemy high into the air for aerial juggle follow-up!
-          e.vx = p.facing * 145;
+          e.vx = kbDir * 145;
           this.addFloatingText(e.x, e.y - e.h - 14, "LAUNCHED!", "#fde047", 1.15);
         } else if (isUpwardLift && !e.isBoss && !e.floating) {
           e.vy = isUpSlash ? -340 : -240;
         }
+        const hitStopSec = hitDef ? hitDef.hitStop : isFinisher ? 0.055 : 0.035;
+        this.hitStopTimer = Math.max(this.hitStopTimer, hitStopSec);
         if (isFinisher) {
-          this.hitStopTimer = Math.max(this.hitStopTimer, 0.055);
-          this.cameraPunchX = p.facing * 4.5;
-          if (!e.isBoss) e.vx = p.facing * 340;
+          this.cameraPunchX = kbDir * 4.5;
+          if (!e.isBoss) e.vx = kbDir * Math.round(280 * (hitDef?.knockbackMult ?? 1.25));
         } else {
-          this.hitStopTimer = Math.max(this.hitStopTimer, 0.035);
-          this.cameraPunchX = p.facing * 2.2;
+          this.cameraPunchX = kbDir * 2.2;
+          if (!e.isBoss && hitDef && hitDef.knockbackMult > 1.2) {
+            e.vx = kbDir * Math.round(190 * hitDef.knockbackMult);
+          }
         }
         if (isPogo) pogoHit = true;
         else if (!p.onGround) landedAirMelee = true;
 
-        if (weapon.aoeRadius) {
+        if (weapon.aoeRadius && !hitDef?.lightningStrike) {
           this.spawnBurst(ex, ey, "#38bdf8", 16);
           for (const other of this.enemies) {
             if (other.dead || other.id === e.id) continue;
             if (Math.hypot(other.x - ex, other.y - e.y) < weapon.aoeRadius + 70) {
-              this.damageEnemy(other, Math.round(dmg * 0.6), weapon.affix, p.id, ex, false);
+              this.damageEnemy(other, Math.round(finalHitDmg * 0.6), weapon.affix, p.id, ex, false);
             }
           }
         }
@@ -3133,12 +3293,15 @@ export class MetroidvaniaEngine {
       }
 
       if (pr.boomerang && pr.life < pr.maxLife * 0.52) {
+        if (!pr.hitIds.includes("__return__")) {
+          pr.hitIds = ["__return__"];
+        }
         const ownerP = pr.owner === "p1" ? this.players[0] : this.players[1];
         const dx = ownerP.x - pr.x;
         const dy = ownerP.y - 28 - pr.y;
         const dist = Math.max(1, Math.hypot(dx, dy));
-        pr.vx += (dx / dist) * 1900 * dt;
-        pr.vy += (dy / dist) * 1900 * dt;
+        pr.vx += (dx / dist) * 2150 * dt;
+        pr.vy += (dy / dist) * 2150 * dt;
         if (dist < 28) {
           this.projectiles.splice(i, 1);
           continue;
@@ -3255,6 +3418,10 @@ export class MetroidvaniaEngine {
           if (Math.abs(e.x - pr.x) < e.w * 0.5 + pr.radius && Math.abs(e.y - e.h * 0.5 - pr.y) < e.h * 0.5 + pr.radius) {
             pr.hitIds.push(e.id);
             this.damageEnemy(e, pr.damage, pr.affix, srcP, pr.x, false);
+            if (pr.boomerang && pr.hitIds.includes("__return__") && !e.isBoss) {
+              const ownerP = this.players[srcP - 1];
+              e.vx = Math.sign(ownerP.x - e.x) * 195;
+            }
             if (pr.aoeRadius) this.explodeProjectile(pr);
             if (!pr.pierce) {
               this.projectiles.splice(i, 1);
@@ -3295,32 +3462,60 @@ export class MetroidvaniaEngine {
 
   private checkRoomExits() {
     const room = this.getRoom();
-    const maxW = room.cols * TILE_SIZE;
-    const maxH = ROOM_ROWS * TILE_SIZE;
 
     for (const p of this.players) {
-      if (!p.active || p.downed) continue;
-      const bodyRow = Math.max(0, Math.min(ROOM_ROWS - 1, Math.floor((p.y - 20) / TILE_SIZE)));
-      const bodyCol = Math.max(0, Math.min(room.cols - 1, Math.floor(p.x / TILE_SIZE)));
+      const ex = detectPlayerRoomExit(room, p);
+      if (!ex) continue;
 
-      for (const ex of room.exits) {
-        if (ex.dir === "right" && p.x >= maxW - 18 && room.grid[bodyRow]?.[room.cols - 1] === ".") {
-          this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
-          return;
+      const targetRoom = WORLD_ROOMS[ex.targetRoom];
+      if (!targetRoom) return;
+
+      if (ex.dir === "up") {
+        // Silksong / Dead Cells "Ceiling Pop-Up" Boost onto nearest safe upper landing ledge!
+        const entry = computeCeilingPopUpEntry(targetRoom, ex);
+        this.loadRoom(ex.targetRoom, entry.spawnX, entry.spawnY, true);
+
+        // If the upper room's shaft had unbroken cracked tiles ('C') at the bottom, shatter them cleanly
+        const shaft = findVerticalShaftSpan(targetRoom, "down", entry.spawnX);
+        for (let c = shaft.startCol; c <= shaft.endCol; c++) {
+          if (this.getTile(c, ROOM_ROWS - 2) === "C") {
+            this.breakTile(targetRoom.id, c, ROOM_ROWS - 2);
+          }
         }
-        if (ex.dir === "left" && p.x <= 18 && room.grid[bodyRow]?.[0] === ".") {
-          this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
-          return;
-        }
-        if (ex.dir === "down" && p.y >= maxH - 12 && room.grid[ROOM_ROWS - 1]?.[bodyCol] === ".") {
-          this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
-          return;
-        }
-        if (ex.dir === "up" && p.y <= 56 && room.grid[0]?.[bodyCol] === ".") {
-          this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
-          return;
-        }
+
+        applyCeilingPopUpBoost(this.players, entry.nudgeDir);
+        this.spawnBurst(entry.spawnX, entry.spawnY, "#fde047", 14);
+        this.ringBursts.push({
+          x: entry.spawnX,
+          y: entry.spawnY,
+          color: "#fde047",
+          radius: 10,
+          maxRadius: 42,
+          flatY: 0.35,
+          timer: 0.24,
+          maxTimer: 0.24,
+          kind: "launch",
+        });
+        soundEngine.playSfx("jump", 0.55);
+        this.emitProgressSync(true);
+        return;
       }
+
+      if (ex.dir === "down") {
+        const entryShaft = findVerticalShaftSpan(targetRoom, "up", ex.spawnX);
+        this.loadRoom(ex.targetRoom, entryShaft.centerX, TILE_SIZE * 2, true);
+        for (const pl of this.players) {
+          if (!pl.active) continue;
+          pl.vy = Math.min(240, Math.max(80, pl.vy));
+          pl.downwardTransitionLock = 0.2;
+        }
+        this.emitProgressSync(true);
+        return;
+      }
+
+      this.loadRoom(ex.targetRoom, ex.spawnX, ex.spawnY, true);
+      this.emitProgressSync(true);
+      return;
     }
   }
 
@@ -3408,12 +3603,17 @@ export class MetroidvaniaEngine {
   }
 
   public pushToast(toast: Omit<DiscoveryToast, "id" | "timer">) {
+    const existing = this.toasts.find((t) => t.title === toast.title);
+    if (existing) {
+      existing.timer = 4.2;
+      return;
+    }
     this.toasts.push({
       ...toast,
       id: this.nextToastId++,
       timer: 4.5,
     });
-    if (this.toasts.length > 3) this.toasts.shift();
+    if (this.toasts.length > 2) this.toasts.shift();
   }
 
   public persistNow() {
@@ -3677,7 +3877,7 @@ export class MetroidvaniaEngine {
       pl.pvpStaggerTimer = cp.ps === 1 ? 0.45 : 0;
       pl.hurtFlash = cp.hf === 1 ? 0.16 : 0;
       pl.activeWeaponDisplay = cp.w;
-      if (WEAPONS[cp.w]?.slot === "primary") pl.primary.id = cp.w;
+      if (WEAPONS[cp.w]) pl.primary.id = cp.w;
       if (WEAPONS[cp.w2]) pl.secondary.id = cp.w2;
       if (cp.ga) {
         pl.grappleActive = true;
@@ -3723,7 +3923,7 @@ export class MetroidvaniaEngine {
         }
       }
 
-      // Spawn local-only 60 FPS multi-layer slash VFX on Guest whenever a hero starts a swing!
+      // Spawn local-only 60 FPS multi-layer weapon-specific slash VFX on Guest from weaponId + comboStep!
       const prevSt = this.prevGuestAnim[i];
       if (
         cp.st !== prevSt &&
@@ -3735,21 +3935,24 @@ export class MetroidvaniaEngine {
           cp.st === "AERIAL_SLASH")
       ) {
         const w = WEAPONS[pl.primary.id] ?? WEAPONS.macuahuitl;
-        const isFinisher = cp.st === "COMBO_3";
+        const isGroundCombo = cp.st.startsWith("COMBO_") && cp.cs >= 1;
+        const hitDef = isGroundCombo ? getWeaponComboHit(w.id, Math.min(4, Math.max(1, cp.cs)) as ComboStepNum) : null;
+        const isFinisher = cp.st === "COMBO_3" || cp.st === "COMBO_4";
         this.slashArcs.push({
           x: pl.x,
           y: pl.y - 28,
           facing: cp.f,
           dir: cp.ad === "down" ? "down" : cp.ad === "up" || cp.ad === "slide_uppercut" ? "up" : "front",
           attackDir: cp.ad,
-          radius: w.range * (isFinisher ? 1.38 : 1.0),
-          color: isFinisher ? "#FF8C1A" : w.arcColor,
-          glowColor: isFinisher ? "#FFF8E7" : w.glowColor,
-          timer: isFinisher ? 0.26 : 0.2,
-          maxTimer: isFinisher ? 0.26 : 0.2,
+          radius: w.range * (hitDef ? hitDef.arcRadiusMult : isFinisher ? 1.38 : 1.0),
+          color: hitDef ? hitDef.accentColor : isFinisher ? "#FF8C1A" : w.arcColor,
+          glowColor: hitDef ? hitDef.coreColor : isFinisher ? "#FFF8E7" : w.glowColor,
+          timer: hitDef ? hitDef.vfxDuration : isFinisher ? 0.26 : 0.2,
+          maxTimer: hitDef ? hitDef.vfxDuration : isFinisher ? 0.26 : 0.2,
           comboStep: cp.cs,
           weaponId: w.id,
           weaponStyle: cp.ad === "dash_lunge" ? "thrust" : getWeaponAnimStyle(w.id),
+          vfxKind: hitDef?.vfxKind,
           isPogo: cp.ad === "down",
           isEnemy: false,
         });

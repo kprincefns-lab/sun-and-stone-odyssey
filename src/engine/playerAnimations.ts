@@ -1,3 +1,5 @@
+import { sampleWeaponComboPose } from "./weaponCombos";
+
 export type AnimState =
   | "IDLE"
   | "WALK"
@@ -22,6 +24,7 @@ export type AnimState =
   | "COMBO_1"
   | "COMBO_2"
   | "COMBO_3"
+  | "COMBO_4"
   | "AERIAL_SLASH"
   | "AERIAL_POGO"
   | "RANGED_SHOT"
@@ -135,7 +138,8 @@ export function sampleAnimationPose(
   time: number,
   stateProgress: number,
   weaponStyle: WeaponAnimStyle = "cleave",
-  aimAngle?: number
+  aimAngle?: number,
+  weaponId?: string
 ): BonePose {
   const base = createNeutralPose();
 
@@ -737,6 +741,9 @@ export function sampleAnimationPose(
     }
 
     case "COMBO_1": {
+      if (weaponId) {
+        return sampleWeaponComboPose(weaponId, 1, stateProgress);
+      }
       // Hit 1: Anticipation (0-20%) -> Explosive Snap (20-45%) -> Follow-Through Hold & Wrist Settle (45-100%)
       if (weaponStyle === "thrust") {
         return evalKeyframes(
@@ -952,6 +959,9 @@ export function sampleAnimationPose(
     }
 
     case "COMBO_2": {
+      if (weaponId) {
+        return sampleWeaponComboPose(weaponId, 2, stateProgress);
+      }
       // Hit 2: Deep low coil (0-20%) -> Explosive Reverse Uppercut Snap (20-46%) -> High Follow-Through Hold!
       return evalKeyframes(
         [
@@ -1059,6 +1069,9 @@ export function sampleAnimationPose(
     }
 
     case "COMBO_3": {
+      if (weaponId) {
+        return sampleWeaponComboPose(weaponId, 3, stateProgress);
+      }
       // Hit 3: Dramatic leaping overhead windup (0-26%) -> Colossal Overhead Ground-Slam Finisher (26-58%) -> Heavy Ground Hold!
       return evalKeyframes(
         [
@@ -1168,6 +1181,10 @@ export function sampleAnimationPose(
         ],
         stateProgress
       );
+    }
+
+    case "COMBO_4": {
+      return sampleWeaponComboPose(weaponId ?? "jade_daggers", 4, stateProgress);
     }
 
     case "AERIAL_SLASH": {

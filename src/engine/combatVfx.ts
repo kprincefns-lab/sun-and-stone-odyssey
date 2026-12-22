@@ -212,12 +212,150 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
     const pal = getSlashPalette(arc.weaponId, arc.color, arc.isEnemy);
 
     // Thrust weapons (Zulu Iklwa) & Dash-Lunge get sharp needle-pierce shock-cones!
+    const vk = arc.vfxKind ?? "default";
+
+    // 1. ZULU IKLWA THRUST / PIERCE LUNGE / TRIPLE-JAB FLURRY
+    if (vk === "iklwa_flurry") {
+      // 3 staggered golden piercing spear needle-lances firing rapidly at low, mid, high offsets!
+      for (let j = 0; j < 3; j++) {
+        const localP = Math.max(0, Math.min(1, (prog - j * 0.14) / 0.72));
+        if (localP <= 0 || localP >= 1) continue;
+        ctx.save();
+        ctx.translate(0, (j - 1) * 14);
+        drawThrustShockCone(
+          ctx,
+          { ...arc, radius: arc.radius * (0.86 + j * 0.1), comboStep: 1 },
+          localP,
+          pal
+        );
+        ctx.restore();
+      }
+      continue;
+    }
     if (
+      vk === "iklwa_thrust" ||
+      vk === "iklwa_lunge" ||
       arc.attackDir === "dash_lunge" ||
-      (arc.weaponStyle === "thrust" && arc.dir !== "down" && arc.attackDir !== "up" && arc.attackDir !== "slide_uppercut" && !arc.isPogo && arc.comboStep !== 3)
+      (vk === "default" &&
+        arc.weaponStyle === "thrust" &&
+        arc.dir !== "down" &&
+        arc.attackDir !== "up" &&
+        arc.attackDir !== "slide_uppercut" &&
+        !arc.isPogo &&
+        arc.comboStep !== 3)
     ) {
       drawThrustShockCone(ctx, arc, prog, pal);
       continue;
+    }
+
+    // 2. POLEARM / HALBERD 360° HELICOPTER CLEAVE (Hits BOTH front & back with gold-bronze ring!)
+    if (vk === "polearm_360") {
+      const alpha360 = Math.max(0, 1 - Math.pow(prog, 1.45));
+      const r360 = arc.radius * (0.94 + prog * 0.12);
+      const rotSpin = prog * Math.PI * 2.4 * arc.facing;
+      ctx.save();
+      ctx.translate(arc.x, arc.y - 4);
+      ctx.scale(1, 0.48); // Dramatic perspective ellipse wrapping front AND back of hero!
+      ctx.rotate(rotSpin);
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = alpha360 * 0.62;
+      ctx.fillStyle = "#f59e0b";
+      traceTaperedCrescent(ctx, r360 + 6, 0, Math.PI * 1.92, 30, 0.55);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.globalAlpha = alpha360 * 0.92;
+      ctx.fillStyle = "#fbbf24";
+      traceTaperedCrescent(ctx, r360, 0.15, Math.PI * 1.85, 20, 0.62);
+      ctx.fill();
+
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = alpha360 * 0.95;
+      ctx.fillStyle = "#FFFBEB";
+      traceTaperedCrescent(ctx, r360 + 2, 0.4, Math.PI * 1.65, 8, 0.72);
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    // 3. JADE DAGGERS HIT 3 CROSS-X REND & HIT 4 ACROBATIC SPIN-DASH CROSS-CUT
+    if (vk === "dagger_cross" || vk === "dagger_spindash") {
+      const alphaD = Math.max(0, 1 - Math.pow(prog, 1.45));
+      const rD = arc.radius * (0.95 + prog * 0.14);
+      ctx.save();
+      ctx.translate(arc.x + arc.facing * (vk === "dagger_spindash" ? 8 : 26), arc.y - 4);
+      ctx.scale(arc.facing, 1);
+
+      // Blistering Cross-X twin turquoise slashes!
+      for (const tilt of [-0.62, 0.62]) {
+        ctx.save();
+        ctx.rotate(tilt);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = alphaD * 0.68;
+        ctx.fillStyle = "#2EE8C8";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rD * 0.85, 13 * (1 - prog * 0.45), 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = alphaD * 0.95;
+        ctx.fillStyle = "#ECFEFF";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rD * 0.78, 4.5 * (1 - prog * 0.4), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      if (vk === "dagger_spindash") {
+        // Spinning turquoise cyclone ring around the acrobatic cross-cut!
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = alphaD * 0.85;
+        ctx.strokeStyle = "#2EE8C8";
+        ctx.lineWidth = 4.5 * (1 - prog * 0.5);
+        ctx.beginPath();
+        ctx.arc(0, 0, rD * 0.78, prog * 5, prog * 5 + Math.PI * 1.65);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+      continue;
+    }
+
+    // 4. SHANGO DOUBLE-AXE HIT 2: SKY-TO-GROUND CRACKLING CYAN LIGHTNING BOLT + MASSIVE OVERHEAD SLAM!
+    if (vk === "shango_thunder") {
+      const strikeX = arc.x + arc.facing * 56;
+      const strikeY = arc.y + 26;
+      const boltAlpha = Math.max(0, 1 - prog * 1.45);
+      if (boltAlpha > 0.02) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const drawBolt = (width: number, color: string, alphaVal: number) => {
+          ctx.globalAlpha = alphaVal;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+          let bx = strikeX - arc.facing * 18;
+          let by = strikeY - 240;
+          ctx.moveTo(bx, by);
+          for (let s = 1; s <= 7; s++) {
+            const frac = s / 7;
+            const jitter = (s % 2 === 0 ? 1 : -1) * (16 - s * 1.6) * arc.facing;
+            bx = strikeX + (s === 7 ? 0 : jitter);
+            by = strikeY - 240 * (1 - frac);
+            ctx.lineTo(bx, by);
+          }
+          ctx.stroke();
+        };
+        drawBolt(16, "#0ea5e9", boltAlpha * 0.45);
+        drawBolt(7, "#4DD2FF", boltAlpha * 0.88);
+        drawBolt(2.6, "#FFFFFF", boltAlpha);
+        ctx.restore();
+      }
+      // Fall through to also render the massive cyan overhead slam crescent!
     }
 
     const alpha = Math.max(0, 1 - Math.pow(prog, 1.55));
@@ -226,9 +364,13 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
     const isUpSlash = arc.attackDir === "up";
     const isSlideUppercut = arc.attackDir === "slide_uppercut";
     const isHit2 = !isPogo && !isUpSlash && !isSlideUppercut && (combo === 2 || arc.dir === "up");
-    const isHit3 = !isPogo && !isUpSlash && !isSlideUppercut && combo === 3;
+    const isHit3 =
+      !isPogo &&
+      !isUpSlash &&
+      !isSlideUppercut &&
+      (combo >= 3 || vk === "shango_thunder" || vk === "polearm_slam" || vk === "macuahuitl_exec");
 
-    // Distinct sweep geometry per attack direction & combo hit!
+    // Distinct sweep geometry per attack direction, weapon class & combo hit!
     let startAng = -1.35;
     let endAng = 1.05;
     let radius = arc.radius * 0.78;
@@ -238,7 +380,6 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
     let leadBias = 0.65;
 
     if (isPogo) {
-      // Thick downward crescent directly beneath boots
       startAng = 0.14;
       endAng = Math.PI - 0.14;
       radius = arc.radius * 0.72;
@@ -247,7 +388,6 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
       oy = 14;
       leadBias = 0.5;
     } else if (isSlideUppercut) {
-      // Blazing rising vertical launcher crescent sweeping straight upward from ground!
       startAng = 1.25;
       endAng = -1.85;
       radius = arc.radius * 0.96;
@@ -256,7 +396,6 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
       oy = -10;
       leadBias = 0.72;
     } else if (isUpSlash) {
-      // Crisp Silksong overhead upward crescent arc above the hero!
       startAng = -2.85;
       endAng = -0.25;
       radius = arc.radius * 0.84;
@@ -264,17 +403,35 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
       ox = 6;
       oy = -18;
       leadBias = 0.58;
-    } else if (isHit2) {
-      // Hit 2: Reverse low-front to high-overhead uppercut curve!
-      startAng = 1.12;
-      endAng = -1.52;
-      radius = arc.radius * 0.84;
-      maxThick = 27;
-      ox = 12;
-      oy = -4;
+    } else if (vk === "polearm_sweep") {
+      // Extra-wide, elongated horizontal bronze sweep!
+      startAng = -0.95;
+      endAng = 0.82;
+      radius = arc.radius * 1.08;
+      maxThick = 24;
+      ox = 22;
+      oy = -2;
+      leadBias = 0.74;
+    } else if (vk === "shango_cleave") {
+      // Heavy juggernaut wide sweeping arc!
+      startAng = -1.65;
+      endAng = 1.22;
+      radius = arc.radius * 0.98;
+      maxThick = 38;
+      ox = 14;
+      oy = -2;
       leadBias = 0.7;
+    } else if (vk === "mambele_throw") {
+      // Side-arm emerald spin-release arc!
+      startAng = -1.1;
+      endAng = 0.95;
+      radius = arc.radius * 0.9;
+      maxThick = 22;
+      ox = 16;
+      oy = -4;
+      leadBias = 0.78;
     } else if (isHit3) {
-      // Hit 3: Massive 200-deg vertical-to-ground overhead finisher slam (1.4x radius)!
+      // Massive 200-deg vertical-to-ground overhead finisher slam!
       startAng = -2.25;
       endAng = 1.28;
       radius = arc.radius * 1.06;
@@ -282,12 +439,21 @@ export function drawTaperedSlashVfx(ctx: CanvasRenderingContext2D, arcs: SlashAr
       ox = 14;
       oy = -6;
       leadBias = 0.72;
+    } else if (isHit2) {
+      // Reverse low-front to high-overhead uppercut curve!
+      startAng = 1.12;
+      endAng = -1.52;
+      radius = arc.radius * 0.84;
+      maxThick = 27;
+      ox = 12;
+      oy = -4;
+      leadBias = 0.7;
     } else {
-      // Hit 1: Wide forward-sweeping horizontal cleave angled slightly downward
+      // Hit 1: Crisp forward cleave angled slightly downward
       startAng = -1.25;
       endAng = 1.08;
-      radius = arc.radius * 0.82;
-      maxThick = 26;
+      radius = arc.radius * (vk === "dagger_fast" ? 0.74 : 0.84);
+      maxThick = vk === "dagger_fast" ? 19 : 26;
       ox = 12;
       oy = 0;
       leadBias = 0.68;

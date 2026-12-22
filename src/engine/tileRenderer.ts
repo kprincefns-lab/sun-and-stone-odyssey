@@ -149,98 +149,17 @@ export class SeamlessTileRenderer {
   }
 
   /**
-   * Renders subtle darkened mid-ground architectural anchors (pillars, arches, hanging chains/vines)
-   * behind elevated one-way platforms so they feel physically integrated into ancient temple ruins.
+   * Platform architectural anchors (stone columns, contact shadows, plinths, arches, hanging chains)
+   * are baked directly into PASS 0 of roomCache for locked 60 FPS on mobile!
    */
   public drawPlatformAnchors(
-    ctx: CanvasRenderingContext2D,
-    engine: MetroidvaniaEngine,
-    biome: BiomeId,
-    time: number,
-    getImg: (s: string) => HTMLImageElement | null
+    _ctx: CanvasRenderingContext2D,
+    _engine: MetroidvaniaEngine,
+    _biome: BiomeId,
+    _time: number,
+    _getImg: (s: string) => HTMLImageElement | null
   ) {
-    const room = engine.getRoom();
-    const style = BIOME_LEVEL_STYLE[biome];
-    const pillarImg = getImg("/assets/level/fg_pillar.png");
-
-    for (let r = 1; r < ROOM_ROWS - 1; r++) {
-      let c = 0;
-      while (c < room.cols) {
-        if (engine.getTile(c, r) !== "=") {
-          c++;
-          continue;
-        }
-        const c0 = c;
-        while (c < room.cols && engine.getTile(c, r) === "=") c++;
-        const c1 = c - 1;
-        const spanCols = c1 - c0 + 1;
-        const xLeft = c0 * TILE_SIZE;
-        const xRight = (c1 + 1) * TILE_SIZE;
-        const yTop = r * TILE_SIZE;
-
-        // Check distance to solid ground below left/right ends
-        const anchorCols = spanCols >= 4 ? [c0, c1] : [Math.floor((c0 + c1) / 2)];
-        for (const ac of anchorCols) {
-          let groundRow = -1;
-          for (let rr = r + 1; rr < ROOM_ROWS; rr++) {
-            if (isSolidChar(engine.getTile(ac, rr))) {
-              groundRow = rr;
-              break;
-            }
-          }
-
-          const ax = ac * TILE_SIZE + TILE_SIZE * 0.5;
-          if (groundRow !== -1 && groundRow - r <= 8) {
-            // Draw darkened background support stone column resting on the floor below
-            const colH = (groundRow - r) * TILE_SIZE;
-            ctx.save();
-            ctx.globalAlpha = 0.44;
-            if (pillarImg) {
-              const colW = 28;
-              const segH = Math.min(colH, 68);
-              for (let yy = yTop + 6; yy < groundRow * TILE_SIZE; yy += segH - 4) {
-                const drawH = Math.min(segH, groundRow * TILE_SIZE - yy + 4);
-                ctx.drawImage(pillarImg, ax - colW / 2, yy, colW, drawH);
-              }
-            } else {
-              ctx.fillStyle = style.undersideFill;
-              ctx.fillRect(ax - 10, yTop + 6, 20, colH - 6);
-            }
-            // Subtle dark ambient shadow wash so it stays strictly behind gameplay silhouettes
-            ctx.fillStyle = "rgba(6, 9, 18, 0.48)";
-            ctx.fillRect(ax - 14, yTop + 6, 28, colH - 6);
-            ctx.restore();
-          } else {
-            // Suspended over chasm or high canopy: draw wrought-iron chain or hanging vine to ceiling
-            ctx.save();
-            ctx.strokeStyle =
-              style.anchorStyle === "vine_pillar"
-                ? "rgba(45, 92, 58, 0.65)"
-                : "rgba(100, 116, 139, 0.48)";
-            ctx.lineWidth = style.anchorStyle === "vine_pillar" ? 3 : 2.2;
-            ctx.setLineDash(style.anchorStyle === "vine_pillar" ? [] : [5, 3]);
-            const sway = Math.sin(time * 1.4 + ac * 0.7) * 2.5;
-            ctx.beginPath();
-            ctx.moveTo(ax, 0);
-            ctx.quadraticCurveTo(ax + sway, yTop * 0.5, ax, yTop + 4);
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-
-        // Subtle arched lintel shadow beneath wide bridges (>= 4 tiles)
-        if (spanCols >= 4) {
-          ctx.save();
-          ctx.strokeStyle = "rgba(10, 12, 20, 0.45)";
-          ctx.lineWidth = 4;
-          ctx.beginPath();
-          ctx.moveTo(xLeft + 16, yTop + 26);
-          ctx.quadraticCurveTo((xLeft + xRight) / 2, yTop + 6, xRight - 16, yTop + 26);
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
-    }
+    // Baked into static roomCache (PASS 0 in bakeStaticRoomLayer) -> zero per-frame draw calls!
   }
 
   private bakeStaticRoomLayer(
@@ -261,6 +180,93 @@ export class SeamlessTileRenderer {
     const g = c.getContext("2d");
     if (!g) return c;
     g.clearRect(0, 0, worldW, worldH);
+
+    // -----------------------------------------------------------------------
+    // PASS 0: DARKENED MID-GROUND ARCHITECTURAL ANCHORS (PILLARS, ARCHES, CHAINS)
+    // Baked once per room behind terrain & platforms -> 0.00ms per-frame cost!
+    // -----------------------------------------------------------------------
+    const pillarImg = getImg("/assets/level/fg_pillar.png");
+    for (let r = 1; r < ROOM_ROWS - 1; r++) {
+      let col = 0;
+      while (col < room.cols) {
+        if (engine.getTile(col, r) !== "=") {
+          col++;
+          continue;
+        }
+        const c0 = col;
+        while (col < room.cols && engine.getTile(col, r) === "=") col++;
+        const c1 = col - 1;
+        const spanCols = c1 - c0 + 1;
+        const xLeft = c0 * TILE_SIZE;
+        const xRight = (c1 + 1) * TILE_SIZE;
+        const yTop = r * TILE_SIZE;
+
+        const anchorCols = spanCols >= 4 ? [c0, c1] : [Math.floor((c0 + c1) / 2)];
+        for (const ac of anchorCols) {
+          let groundRow = -1;
+          for (let rr = r + 1; rr < ROOM_ROWS; rr++) {
+            if (isSolidChar(engine.getTile(ac, rr))) {
+              groundRow = rr;
+              break;
+            }
+          }
+          const ax = ac * TILE_SIZE + TILE_SIZE * 0.5;
+          if (groundRow !== -1 && groundRow - r <= 8) {
+            const colH = (groundRow - r) * TILE_SIZE;
+            const floorY = groundRow * TILE_SIZE;
+            g.save();
+            // Soft ground contact shadow where the pillar anchors into the stone floor
+            g.fillStyle = "rgba(3, 5, 12, 0.58)";
+            g.beginPath();
+            g.ellipse(ax, floorY + 1, 24, 6.5, 0, 0, Math.PI * 2);
+            g.fill();
+
+            g.globalAlpha = 0.48;
+            if (pillarImg) {
+              const colW = 28;
+              const segH = Math.min(colH, 68);
+              for (let yy = yTop + 6; yy < floorY; yy += segH - 4) {
+                const drawH = Math.min(segH, floorY - yy + 4);
+                g.drawImage(pillarImg, ax - colW / 2, yy, colW, drawH);
+              }
+            } else {
+              g.fillStyle = style.undersideFill;
+              g.fillRect(ax - 10, yTop + 6, 20, colH - 6);
+            }
+            g.fillStyle = "rgba(6, 9, 18, 0.48)";
+            g.fillRect(ax - 14, yTop + 6, 28, colH - 6);
+            g.fillStyle = "rgba(15, 18, 30, 0.72)";
+            g.fillRect(ax - 17, yTop + 6, 34, 8);
+            g.fillRect(ax - 18, floorY - 7, 36, 8);
+            g.restore();
+          } else {
+            g.save();
+            g.strokeStyle =
+              style.anchorStyle === "vine_pillar"
+                ? "rgba(45, 92, 58, 0.65)"
+                : "rgba(100, 116, 139, 0.48)";
+            g.lineWidth = style.anchorStyle === "vine_pillar" ? 3 : 2.2;
+            g.setLineDash(style.anchorStyle === "vine_pillar" ? [] : [5, 3]);
+            g.beginPath();
+            g.moveTo(ax, 0);
+            g.lineTo(ax, yTop + 4);
+            g.stroke();
+            g.restore();
+          }
+        }
+
+        if (spanCols >= 4) {
+          g.save();
+          g.strokeStyle = "rgba(10, 12, 20, 0.52)";
+          g.lineWidth = 4.5;
+          g.beginPath();
+          g.moveTo(xLeft + 14, yTop + 28);
+          g.quadraticCurveTo((xLeft + xRight) / 2, yTop + 7, xRight - 14, yTop + 28);
+          g.stroke();
+          g.restore();
+        }
+      }
+    }
 
     const surfaceImg = getImg(style.surfaceImg);
     const pat = surfaceImg ? g.createPattern(surfaceImg, "repeat") : null;
@@ -285,18 +291,107 @@ export class SeamlessTileRenderer {
     g.fillStyle = pat ?? style.fallbackFill;
     g.fill();
 
-    // Subtle deep-earth vertical darkening inside solid masses for Silksong depth
+    // Subtle deep-earth vertical darkening + recessed carved masonry alcoves inside solid masses
     g.clip();
     const depthGrad = g.createLinearGradient(0, 0, 0, worldH);
-    depthGrad.addColorStop(0, "rgba(6, 9, 18, 0.14)");
-    depthGrad.addColorStop(0.82, "rgba(6, 9, 18, 0.10)");
-    depthGrad.addColorStop(1, "rgba(4, 6, 12, 0.55)");
+    depthGrad.addColorStop(0, "rgba(6, 9, 18, 0.16)");
+    depthGrad.addColorStop(0.76, "rgba(6, 9, 18, 0.12)");
+    depthGrad.addColorStop(1, "rgba(4, 6, 12, 0.58)");
     g.fillStyle = depthGrad;
     g.fillRect(0, 0, worldW, worldH);
+
+    // Subtle architectural stone strata & recessed carved alcoves inside thick masonry
+    for (let r = 1; r < ROOM_ROWS - 1; r++) {
+      for (let col = 1; col < room.cols - 1; col++) {
+        if (!isSolidChar(engine.getTile(col, r))) continue;
+        const h = hash2d(col + 13, r + 29);
+        const allSolid =
+          isSolidChar(engine.getTile(col - 1, r)) &&
+          isSolidChar(engine.getTile(col + 1, r)) &&
+          isSolidChar(engine.getTile(col, r - 1)) &&
+          isSolidChar(engine.getTile(col, r + 1));
+        if (allSolid && h > 0.84) {
+          const ax = col * TILE_SIZE + 6;
+          const ay = r * TILE_SIZE + 6;
+          g.fillStyle = "rgba(4, 6, 14, 0.34)";
+          g.beginPath();
+          g.roundRect(ax, ay, TILE_SIZE - 12, TILE_SIZE - 10, [8, 8, 2, 2]);
+          g.fill();
+          g.strokeStyle = style.sideRim;
+          g.lineWidth = 1;
+          g.stroke();
+        } else if (h < 0.24) {
+          // Subtle masonry hairline fracture breaking up texture tiling
+          const fx = col * TILE_SIZE + h * 34;
+          const fy = r * TILE_SIZE + 6 + h * 20;
+          g.strokeStyle = "rgba(4, 6, 12, 0.42)";
+          g.lineWidth = 1.2;
+          g.beginPath();
+          g.moveTo(fx, fy);
+          g.lineTo(fx + 9, fy + 7);
+          g.lineTo(fx + 4, fy + 16);
+          g.stroke();
+        }
+      }
+    }
     g.restore();
 
     // -----------------------------------------------------------------------
-    // PASS 2: 4-BIT / 8-BIT AUTO-TILED OUTER EDGES, TOP-CAP TRIM & CRAGGY UNDERSIDES
+    // PASS 1b: ORGANIC BEVELED & CHIPPED CORNERS (BREAK STRAIGHT 90-DEG BOXES!)
+    // -----------------------------------------------------------------------
+    g.save();
+    g.globalCompositeOperation = "destination-out";
+    g.fillStyle = "#000000";
+    for (let r = 1; r < ROOM_ROWS - 1; r++) {
+      for (let col = 1; col < room.cols - 1; col++) {
+        if (!isSolidChar(engine.getTile(col, r))) continue;
+        const x = col * TILE_SIZE;
+        const y = r * TILE_SIZE;
+        const solidT = isSolidChar(engine.getTile(col, r - 1));
+        const solidB = isSolidChar(engine.getTile(col, r + 1));
+        const solidL = isSolidChar(engine.getTile(col - 1, r));
+        const solidR = isSolidChar(engine.getTile(col + 1, r));
+        const h = hash2d(col, r);
+        const chip = 6 + Math.floor(h * 6);
+
+        if (!solidT && !solidL) {
+          g.beginPath();
+          g.moveTo(x - 1, y - 1);
+          g.lineTo(x + chip, y - 1);
+          g.lineTo(x - 1, y + chip);
+          g.closePath();
+          g.fill();
+        }
+        if (!solidT && !solidR) {
+          g.beginPath();
+          g.moveTo(x + TILE_SIZE + 1, y - 1);
+          g.lineTo(x + TILE_SIZE - chip, y - 1);
+          g.lineTo(x + TILE_SIZE + 1, y + chip);
+          g.closePath();
+          g.fill();
+        }
+        if (!solidB && !solidL) {
+          g.beginPath();
+          g.moveTo(x - 1, y + TILE_SIZE + 1);
+          g.lineTo(x + chip + 2, y + TILE_SIZE + 1);
+          g.lineTo(x - 1, y + TILE_SIZE - chip - 2);
+          g.closePath();
+          g.fill();
+        }
+        if (!solidB && !solidR) {
+          g.beginPath();
+          g.moveTo(x + TILE_SIZE + 1, y + TILE_SIZE + 1);
+          g.lineTo(x + TILE_SIZE - chip - 2, y + TILE_SIZE + 1);
+          g.lineTo(x + TILE_SIZE + 1, y + TILE_SIZE - chip - 2);
+          g.closePath();
+          g.fill();
+        }
+      }
+    }
+    g.restore();
+
+    // -----------------------------------------------------------------------
+    // PASS 2: ORGANIC CLIFF EDGES, CRACKED INDENTS, TOP-CAP TRIM & CRAGGY UNDERSIDES
     // -----------------------------------------------------------------------
     for (let r = 0; r < ROOM_ROWS; r++) {
       for (let col = 0; col < room.cols; col++) {
@@ -310,48 +405,100 @@ export class SeamlessTileRenderer {
         const solidL = col === 0 ? true : isSolidChar(engine.getTile(col - 1, r));
         const solidR = col === room.cols - 1 ? true : isSolidChar(engine.getTile(col + 1, r));
         const h = hash2d(col, r);
+        const h2 = hash2d(col + 19, r + 7);
 
+        // Chipped organic left cliff contour with masonry indent
         if (!solidL) {
-          g.fillStyle = "rgba(5, 7, 14, 0.72)";
-          g.fillRect(x, y, 3.5, TILE_SIZE);
+          const indent = h > 0.55 ? 3 : 0;
+          g.fillStyle = "rgba(5, 7, 14, 0.78)";
+          g.beginPath();
+          g.moveTo(x, y);
+          g.lineTo(x + 4 + indent, y + 6);
+          g.lineTo(x + 2.5, y + TILE_SIZE * 0.52);
+          g.lineTo(x + 5, y + TILE_SIZE - 5);
+          g.lineTo(x, y + TILE_SIZE);
+          g.closePath();
+          g.fill();
           g.fillStyle = style.sideRim;
-          g.fillRect(x + 3.5, y, 2.5, TILE_SIZE);
+          g.fillRect(x + 3.5 + indent * 0.4, y + 2, 2.5, TILE_SIZE - 4);
+          // Cracked masonry notch on alternating rows
+          if (h2 > 0.62) {
+            g.strokeStyle = "rgba(4, 6, 12, 0.75)";
+            g.lineWidth = 1.4;
+            g.beginPath();
+            g.moveTo(x + 2, y + 14 + h * 12);
+            g.lineTo(x + 11, y + 18 + h * 10);
+            g.stroke();
+          }
         }
 
+        // Chipped organic right cliff contour with masonry indent
         if (!solidR) {
-          g.fillStyle = "rgba(5, 7, 14, 0.72)";
-          g.fillRect(x + TILE_SIZE - 3.5, y, 3.5, TILE_SIZE);
+          const indent = h > 0.55 ? 3 : 0;
+          g.fillStyle = "rgba(5, 7, 14, 0.78)";
+          g.beginPath();
+          g.moveTo(x + TILE_SIZE, y);
+          g.lineTo(x + TILE_SIZE - 4 - indent, y + 7);
+          g.lineTo(x + TILE_SIZE - 2.5, y + TILE_SIZE * 0.48);
+          g.lineTo(x + TILE_SIZE - 5, y + TILE_SIZE - 6);
+          g.lineTo(x + TILE_SIZE, y + TILE_SIZE);
+          g.closePath();
+          g.fill();
           g.fillStyle = style.sideRim;
-          g.fillRect(x + TILE_SIZE - 6, y, 2.5, TILE_SIZE);
+          g.fillRect(x + TILE_SIZE - 6 - indent * 0.4, y + 2, 2.5, TILE_SIZE - 4);
+          if (h2 > 0.62) {
+            g.strokeStyle = "rgba(4, 6, 12, 0.75)";
+            g.lineWidth = 1.4;
+            g.beginPath();
+            g.moveTo(x + TILE_SIZE - 2, y + 12 + h * 14);
+            g.lineTo(x + TILE_SIZE - 12, y + 16 + h * 11);
+            g.stroke();
+          }
         }
 
+        // Sculpted jagged rocky underside overhangs & hanging rubble/roots
         if (!solidB) {
           g.save();
           g.fillStyle = style.undersideFill;
-          g.strokeStyle = "rgba(5, 7, 14, 0.85)";
+          g.strokeStyle = "rgba(5, 7, 14, 0.88)";
           g.lineWidth = 1.6;
-          const jag1 = 5 + Math.floor(h * 7);
-          const jag2 = 4 + Math.floor(hash2d(col + 7, r + 3) * 8);
+          const jag1 = 7 + Math.floor(h * 11);
+          const jag2 = 5 + Math.floor(h2 * 10);
+          const taperL = solidL ? 0 : 7;
+          const taperR = solidR ? 0 : 7;
           g.beginPath();
-          g.moveTo(x - (solidL ? 0 : 1), y + TILE_SIZE - 5);
-          g.lineTo(x + TILE_SIZE + (solidR ? 0 : 1), y + TILE_SIZE - 5);
-          g.lineTo(x + TILE_SIZE - 3, y + TILE_SIZE + jag2 * 0.4);
-          g.lineTo(x + TILE_SIZE * 0.68, y + TILE_SIZE + jag1);
-          g.lineTo(x + TILE_SIZE * 0.42, y + TILE_SIZE + 2);
-          g.lineTo(x + TILE_SIZE * 0.2, y + TILE_SIZE + jag2);
-          g.lineTo(x + 2, y + TILE_SIZE + 2);
+          g.moveTo(x + taperL * 0.4, y + TILE_SIZE - 6);
+          g.lineTo(x + TILE_SIZE - taperR * 0.4, y + TILE_SIZE - 6);
+          g.lineTo(x + TILE_SIZE - taperR - 2, y + TILE_SIZE + jag2 * 0.45);
+          g.lineTo(x + TILE_SIZE * 0.7, y + TILE_SIZE + jag1);
+          g.lineTo(x + TILE_SIZE * 0.46, y + TILE_SIZE + 3);
+          g.lineTo(x + TILE_SIZE * 0.24, y + TILE_SIZE + jag2);
+          g.lineTo(x + taperL + 2, y + TILE_SIZE + 2);
           g.closePath();
           g.fill();
           g.stroke();
 
-          if (h > 0.64) {
-            const len = 14 + (h - 0.64) * 58;
+          // Subtle chisel bevel highlight along stone overhang belly
+          g.strokeStyle = style.sideRim;
+          g.lineWidth = 1;
+          g.beginPath();
+          g.moveTo(x + taperL + 4, y + TILE_SIZE - 1);
+          g.lineTo(x + TILE_SIZE - taperR - 4, y + TILE_SIZE - 1);
+          g.stroke();
+
+          // Hanging roots, vines, or suspended masonry rubble shard
+          if (h > 0.60) {
+            const len = 14 + (h - 0.6) * 56;
             g.strokeStyle =
-              style.trimStyle === "moss" ? "rgba(74, 222, 128, 0.55)" : "rgba(120, 96, 72, 0.52)";
-            g.lineWidth = 1.8;
+              style.trimStyle === "moss"
+                ? "rgba(74, 222, 128, 0.58)"
+                : style.trimStyle === "sand"
+                  ? "rgba(180, 145, 96, 0.42)"
+                  : "rgba(120, 96, 72, 0.52)";
+            g.lineWidth = 1.7;
             g.beginPath();
-            g.moveTo(x + 14 + h * 12, y + TILE_SIZE + 2);
-            g.quadraticCurveTo(x + 16 + h * 12, y + TILE_SIZE + len * 0.6, x + 15 + h * 12, y + TILE_SIZE + len);
+            g.moveTo(x + 12 + h * 14, y + TILE_SIZE + 3);
+            g.quadraticCurveTo(x + 15 + h * 14, y + TILE_SIZE + len * 0.55, x + 13 + h * 14, y + TILE_SIZE + len);
             g.stroke();
           }
           g.restore();
@@ -359,12 +506,29 @@ export class SeamlessTileRenderer {
 
         if (!solidT) {
           this.drawTopSurfaceTrim(g, x, y, solidL, solidR, h, style, 0, col, r);
+          // Crumbled non-blocking stone bricks & weathered pebbles scattered along ledges
+          if (h > 0.76 && solidL && solidR) {
+            g.save();
+            g.fillStyle = style.topCapShadow;
+            g.fillRect(x + 8 + h2 * 14, y - 3.5, 9, 4);
+            g.fillStyle = style.topCapMain;
+            g.fillRect(x + 9 + h2 * 14, y - 4, 7.5, 3);
+            g.fillStyle = style.topCapHighlight;
+            g.fillRect(x + 9 + h2 * 14, y - 4, 7.5, 1.1);
+            // Tiny companion rubble pebble
+            g.fillStyle = style.topCapMain;
+            g.beginPath();
+            g.ellipse(x + 22 + h2 * 8, y - 1.5, 3.2, 1.8, 0.2, 0, Math.PI * 2);
+            g.fill();
+            g.restore();
+          }
         }
       }
     }
 
     // -----------------------------------------------------------------------
-    // PASS 3: ORNATE BIOME ONE-WAY PLATFORMS ('=') AS MERGED ARCHITECTURAL SPANS
+    // PASS 3: VARIED ORGANIC ONE-WAY PLATFORMS ('=') WITH TAPERED ROCKY UNDERSIDES
+    // Mixes sculpted ruined stone slabs, stepped temple ledges, and suspended chain bridges!
     // -----------------------------------------------------------------------
     const platImg = getImg(style.platformImg);
     for (let r = 0; r < ROOM_ROWS; r++) {
@@ -376,36 +540,128 @@ export class SeamlessTileRenderer {
         }
         const c0 = col;
         while (col < room.cols && engine.getTile(col, r) === "=") col++;
-        const spanW = (col - c0) * TILE_SIZE;
+        const spanCols = col - c0;
+        const spanW = spanCols * TILE_SIZE;
         const x = c0 * TILE_SIZE;
         const y = r * TILE_SIZE;
+        const ph = hash2d(c0 * 3 + r, r * 7 + spanCols);
+        const profile: "ruined_rock" | "stepped_slab" | "chain_bridge" =
+          spanCols >= 4 && ph > 0.66
+            ? "chain_bridge"
+            : ph > 0.34
+              ? "ruined_rock"
+              : "stepped_slab";
 
+        g.save();
+        // 1. Tapered rocky underside / jagged stone belly beneath floating ledge (breaks flat rectangle beam!)
+        if (profile === "ruined_rock") {
+          const bellyDepth = Math.min(26, 13 + spanCols * 2.5);
+          g.fillStyle = style.undersideFill;
+          g.strokeStyle = "rgba(4, 6, 14, 0.9)";
+          g.lineWidth = 1.6;
+          g.beginPath();
+          g.moveTo(x + 3, y + 8);
+          g.lineTo(x + spanW - 3, y + 8);
+          g.lineTo(x + spanW - 10, y + 14 + ph * 4);
+          // Jagged stepped rocky bottom profile
+          const segs = Math.max(3, spanCols + 1);
+          for (let s = segs - 1; s >= 1; s--) {
+            const u = s / segs;
+            const arch = Math.sin(u * Math.PI);
+            const jag = (hash2d(c0 + s * 5, r + 11) - 0.3) * 8;
+            g.lineTo(x + u * spanW, y + 10 + arch * bellyDepth + jag);
+          }
+          g.lineTo(x + 10, y + 14 + (1 - ph) * 4);
+          g.closePath();
+          g.fill();
+          g.stroke();
+
+          // Hanging rubble stone chips & carved underside fissure
+          g.strokeStyle = style.sideRim;
+          g.lineWidth = 1.1;
+          g.beginPath();
+          g.moveTo(x + 14, y + 13);
+          g.quadraticCurveTo(x + spanW * 0.5, y + 14 + bellyDepth * 0.65, x + spanW - 14, y + 13);
+          g.stroke();
+        } else if (profile === "stepped_slab") {
+          // Double-tiered ancient stepped stone corbel with carved temple teeth
+          g.fillStyle = style.undersideFill;
+          g.strokeStyle = "rgba(4, 6, 14, 0.88)";
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.moveTo(x + 2, y + 8);
+          g.lineTo(x + spanW - 2, y + 8);
+          g.lineTo(x + spanW - 6, y + 16);
+          g.lineTo(x + spanW - 14, y + 16);
+          g.lineTo(x + spanW - 18, y + 23);
+          g.lineTo(x + 18, y + 23);
+          g.lineTo(x + 14, y + 16);
+          g.lineTo(x + 6, y + 16);
+          g.closePath();
+          g.fill();
+          g.stroke();
+
+          // Carved architectural dentils along the stepped frieze
+          g.fillStyle = style.sideRim;
+          for (let dx = x + 22; dx < x + spanW - 24; dx += 18) {
+            g.fillRect(dx, y + 16, 8, 4);
+          }
+        } else {
+          // Suspended rope/chain bridge under-sling with draped chain links
+          g.strokeStyle = "rgba(12, 16, 28, 0.85)";
+          g.lineWidth = 3.2;
+          g.beginPath();
+          g.moveTo(x + 8, y + 11);
+          g.quadraticCurveTo(x + spanW * 0.5, y + 27, x + spanW - 8, y + 11);
+          g.stroke();
+          g.strokeStyle = style.trimAccent;
+          g.globalAlpha = 0.55;
+          g.lineWidth = 1.4;
+          g.setLineDash([4, 4]);
+          g.beginPath();
+          g.moveTo(x + 8, y + 11);
+          g.quadraticCurveTo(x + spanW * 0.5, y + 26, x + spanW - 8, y + 11);
+          g.stroke();
+          g.setLineDash([]);
+          g.globalAlpha = 1;
+        }
+
+        // 2. Painterly biome platform deck over sculpted underside
         if (platImg) {
           const natW = platImg.naturalWidth;
           const natH = platImg.naturalHeight;
-          const drawH = Math.min(46, Math.max(24, Math.round((natH / natW) * 155)));
+          const drawH = Math.min(34, Math.max(20, Math.round((natH / natW) * 140)));
           const capSrc = Math.floor(natW * 0.22);
           const capDraw = Math.min(Math.floor(spanW * 0.35), Math.round(drawH * 0.95));
           const midSrc = natW - capSrc * 2;
           const midDraw = Math.max(0, spanW - capDraw * 2);
-          const dy = y - 5;
+          const dy = y - 4;
 
-          g.save();
           g.shadowColor = "rgba(0, 0, 0, 0.55)";
-          g.shadowBlur = 8;
-          g.shadowOffsetY = 4;
-          g.drawImage(platImg, 0, 0, capSrc, natH, x - 3, dy, capDraw + 3, drawH);
+          g.shadowBlur = 7;
+          g.shadowOffsetY = 3;
+          g.drawImage(platImg, 0, 0, capSrc, natH, x - 2, dy, capDraw + 2, drawH);
           if (midDraw > 0) {
             g.drawImage(platImg, capSrc, 0, midSrc, natH, x + capDraw - 1, dy, midDraw + 2, drawH);
           }
-          g.drawImage(platImg, natW - capSrc, 0, capSrc, natH, x + spanW - capDraw, dy, capDraw + 3, drawH);
-          g.restore();
+          g.drawImage(platImg, natW - capSrc, 0, capSrc, natH, x + spanW - capDraw, dy, capDraw + 2, drawH);
+          g.shadowBlur = 0;
         } else {
           g.fillStyle = style.topCapMain;
           g.fillRect(x, y, spanW, 12);
           g.fillStyle = style.topCapHighlight;
           g.fillRect(x, y, spanW, 3);
         }
+
+        // 3. Organic top rim accent (crumbled brick / drifted sand / marigold petal on platform edge)
+        if (ph > 0.45) {
+          const bx = x + 10 + ph * Math.max(8, spanW - 28);
+          g.fillStyle = style.topCapMain;
+          g.fillRect(bx, y - 3, 8, 3.5);
+          g.fillStyle = style.topCapHighlight;
+          g.fillRect(bx, y - 3, 8, 1.2);
+        }
+        g.restore();
       }
     }
 
@@ -456,7 +712,8 @@ export class SeamlessTileRenderer {
     const assetMask =
       (getImg(style.surfaceImg) ? 1 : 0) |
       (getImg(style.platformImg) ? 2 : 0) |
-      (getImg(style.spikeImg) ? 4 : 0);
+      (getImg(style.spikeImg) ? 4 : 0) |
+      (getImg("/assets/level/fg_pillar.png") ? 8 : 0);
     const cacheKey = `${room.id}|${biome}|${engine.progress.brokenTiles.length}|${assetMask}`;
 
     if (typeof document !== "undefined") {

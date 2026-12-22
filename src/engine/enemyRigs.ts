@@ -15,6 +15,40 @@ import {
 import { createNeutralPose, lerpPose, type BonePose } from "./playerAnimations";
 import type { EnemyState } from "./types";
 
+const telegraphGlowCache = new Map<string, HTMLCanvasElement>();
+
+function getTelegraphGlowSprite(kind: "gold" | "red" | "orange"): HTMLCanvasElement | null {
+  if (typeof document === "undefined") return null;
+  const cached = telegraphGlowCache.get(kind);
+  if (cached) return cached;
+  const size = 96;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const g = c.getContext("2d");
+  if (g) {
+    const half = size * 0.5;
+    const grad = g.createRadialGradient(half, half, 4, half, half, half);
+    if (kind === "red") {
+      grad.addColorStop(0, "rgba(239, 68, 68, 0.50)");
+      grad.addColorStop(0.45, "rgba(220, 38, 38, 0.20)");
+      grad.addColorStop(1, "rgba(220, 38, 38, 0)");
+    } else if (kind === "gold") {
+      grad.addColorStop(0, "rgba(250, 204, 21, 0.48)");
+      grad.addColorStop(0.45, "rgba(245, 158, 11, 0.20)");
+      grad.addColorStop(1, "rgba(245, 158, 11, 0)");
+    } else {
+      grad.addColorStop(0, "rgba(249, 115, 22, 0.40)");
+      grad.addColorStop(0.5, "rgba(234, 88, 12, 0.15)");
+      grad.addColorStop(1, "rgba(234, 88, 12, 0)");
+    }
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+  }
+  telegraphGlowCache.set(kind, c);
+  return c;
+}
+
 interface EnemyPartSpec {
   src: string;
   naturalW: number;
@@ -190,16 +224,19 @@ export function drawEnemyCutoutRig(
     ctx.translate(-e.x, -e.y);
   }
 
-  // Color-coded Telegraph / Phase 2 Rim Glow!
-  if (telegraph === "parryable") {
-    ctx.shadowColor = "#facc15";
-    ctx.shadowBlur = 18;
-  } else if (telegraph === "unparryable") {
-    ctx.shadowColor = "#ef4444";
-    ctx.shadowBlur = 22;
-  } else if (isPhase2) {
-    ctx.shadowColor = "#f97316";
-    ctx.shadowBlur = 14;
+  // Color-coded Telegraph / Phase 2 Rim Glow (pre-baked soft radial glow sprite — zero hard edges & zero shadowBlur!)
+  if (telegraph === "parryable" || telegraph === "unparryable" || isPhase2) {
+    const key =
+      telegraph === "unparryable" ? "red" : telegraph === "parryable" ? "gold" : "orange";
+    const glow = getTelegraphGlowSprite(key);
+    if (glow) {
+      const rx = e.w * 1.15;
+      const ry = e.h * 0.85;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(glow, e.x - rx, e.y - e.h * 0.52 - ry, rx * 2, ry * 2);
+      ctx.restore();
+    }
   }
 
   if (e.hurtFlash > 0) {

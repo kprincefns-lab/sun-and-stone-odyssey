@@ -441,11 +441,15 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       openRight: true,
       openBottom: [12, 15],
       platforms: [
-        [4, 10, 16, "="],
+        [2, 11, 14, "="], // Top stepping ledge directly beneath ceiling exit (<=0.6x jump)
+        [4, 13, 17, "="],
+        [6, 10, 14, "="],
         [7, 4, 9, "="],
         [7, 18, 23, "="],
+        [8, 14, 18, "="],
         [10, 9, 18, "="],
         [12, 3, 7, "="],
+        [12, 16, 19, "="],
       ],
       walls: [[8, 8, 12, "#"]],
       spikes: [[13, 19, 21]],
@@ -457,7 +461,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
     ],
     shrine: { x: tx(5), y: ty(14) },
     grappleRings: [
-      { x: tx(13), y: ty(2) },
+      { x: tx(13.5), y: ty(2) },
       { x: tx(21), y: ty(5) },
     ],
     chests: [
@@ -488,10 +492,14 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       openLeft: true,
       openTop: [12, 15],
       platforms: [
-        [5, 11, 16, "="],
+        [2, 11, 14, "="],
+        [4, 13, 17, "="],
+        [6, 10, 14, "="],
+        [8, 13, 16, "="],
         [9, 4, 8, "="],
         [9, 17, 25, "#"],
         [11, 11, 16, "="],
+        [12, 5, 8, "="],
         [12, 19, 22, "#"], // 1-tile mossy stone slide crawlway
       ],
       walls: [
@@ -506,7 +514,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
     grappleRings: [
       { x: tx(10), y: ty(6) },
       { x: tx(16), y: ty(6) },
-      { x: tx(14), y: ty(3) },
+      { x: tx(13.5), y: ty(2) },
     ],
     relicPedestal: {
       relic: "grapple",
@@ -537,9 +545,14 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       cols: 32,
       openTop: [12, 15],
       platforms: [
-        [5, 11, 16, "="],
+        [2, 12, 15, "="],
+        [4, 10, 13, "="],
+        [6, 14, 18, "="],
+        [8, 10, 14, "="],
         [10, 4, 9, "="],
+        [10, 14, 18, "="],
         [10, 22, 27, "="],
+        [12, 10, 14, "="],
         [7, 23, 29, "#"],
       ],
     }),
@@ -547,6 +560,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       { dir: "up", targetRoom: "tikal_canopy", spawnX: tx(13), spawnY: ty(13) },
     ],
     grappleRings: [
+      { x: tx(13.5), y: ty(2) },
       { x: tx(10), y: ty(6) },
       { x: tx(21), y: ty(6) },
     ],
@@ -763,6 +777,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       openLeft: true,
       openRight: true,
       platforms: [
+        [12, 5, 8, "="],
         [9, 4, 9, "#"],
         [9, 15, 24, "#"],
         [6, 10, 14, "="],
@@ -804,9 +819,14 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       openLeft: true,
       openTop: [14, 17],
       platforms: [
-        [5, 13, 18, "="],
+        [2, 14, 17, "="], // Top stepping ledge directly beneath ceiling exit
+        [4, 12, 15, "="],
+        [6, 16, 20, "="],
+        [8, 12, 16, "="],
         [10, 5, 10, "="],
+        [10, 16, 20, "="],
         [10, 21, 26, "="],
+        [12, 11, 15, "="],
       ],
     }),
     exits: [
@@ -814,6 +834,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       { dir: "up", targetRoom: "zimbabwe_watch", spawnX: tx(15), spawnY: ty(13) },
     ],
     grappleRings: [
+      { x: tx(15.5), y: ty(2) },
       { x: tx(11), y: ty(5) },
       { x: tx(20), y: ty(5) },
     ],
@@ -939,9 +960,14 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       openTop: [12, 15],
       openLeft: true,
       platforms: [
-        [5, 11, 16, "="],
+        [2, 12, 15, "="],
+        [4, 10, 13, "="],
+        [6, 14, 18, "="],
+        [8, 10, 14, "="],
         [10, 5, 10, "="],
+        [10, 14, 18, "="],
         [10, 21, 26, "="],
+        [12, 10, 14, "="],
       ],
     }),
     exits: [
@@ -949,6 +975,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       { dir: "left", targetRoom: "lalibela_descent", spawnX: tx(26), spawnY: ty(13) },
     ],
     grappleRings: [
+      { x: tx(13.5), y: ty(2) },
       { x: tx(10), y: ty(5) },
       { x: tx(21), y: ty(5) },
     ],
@@ -1025,9 +1052,14 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       openTop: [12, 15],
       openRight: true,
       platforms: [
-        [5, 11, 16, "="],
+        [2, 12, 15, "="],
+        [4, 10, 13, "="],
+        [6, 14, 17, "="],
+        [8, 10, 14, "="],
         [9, 4, 9, "#"],
         [9, 18, 24, "#"],
+        [10, 13, 17, "="],
+        [12, 10, 13, "="],
       ],
     }),
     exits: [
@@ -1035,7 +1067,7 @@ export const WORLD_ROOMS: Record<string, RoomDef> = {
       { dir: "right", targetRoom: "eclipse_altar", spawnX: 72, spawnY: ty(13) },
     ],
     shrine: { x: tx(14), y: ty(14) },
-    grappleRings: [{ x: tx(14), y: ty(3) }],
+    grappleRings: [{ x: tx(13.5), y: ty(2) }],
     chests: [],
     artifacts: [
       { artifactId: "timbuktu_scroll", x: tx(6), y: ty(9) },

@@ -698,10 +698,10 @@ export function GameRoot() {
       const canvas = canvasRef.current;
       if (canvas) {
         const is2PSession = coop.connected || coop.role !== "solo" || engine.players[1].active;
-        const dpr = Math.min(window.devicePixelRatio || 1, is2PSession ? 1.5 : 2);
-        canvasDprRef.current = dpr;
         const cssW = canvas.clientWidth || window.innerWidth;
         const cssH = canvas.clientHeight || window.innerHeight;
+        const dpr = Math.min(window.devicePixelRatio || 1, is2PSession || cssW <= 960 ? 1.5 : 2);
+        canvasDprRef.current = dpr;
         const targetW = Math.floor(cssW * dpr);
         const targetH = Math.floor(cssH * dpr);
         if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -847,7 +847,7 @@ export function GameRoot() {
         >
           {/* TOP-LEFT: Player Vitals & Weapon Pills */}
           <div className="pointer-events-auto flex flex-col gap-1">
-            <div className="flex items-center gap-2 rounded-xl border border-amber-400/35 bg-slate-950/75 px-2.5 py-1 backdrop-blur-md">
+            <div className="flex items-center gap-2 rounded-xl border border-amber-400/35 bg-slate-950/88 px-2.5 py-1">
               <div className="flex flex-col">
                 <div className="flex items-center justify-between gap-2 text-[9px] font-black tracking-wider text-amber-200 uppercase">
                   <span>{isGuest ? "P2 KANDAKE" : "P1 TONATIUH"}</span>
@@ -976,7 +976,7 @@ export function GameRoot() {
             {hud.pvpMode === "duel" ? (
               <div
                 data-testid="duel-scoreboard"
-                className="flex items-center gap-2 rounded-full border border-rose-400/60 bg-slate-950/85 px-3 py-1 shadow-lg backdrop-blur-md"
+                className="flex items-center gap-2 rounded-full border border-rose-400/60 bg-slate-950/90 px-3 py-1 shadow-lg"
               >
                 <span className="text-[10px] font-black text-teal-300">P1</span>
                 <span
@@ -997,7 +997,7 @@ export function GameRoot() {
                 <span className="text-[10px] font-black text-amber-300">P2</span>
               </div>
             ) : (
-              <div className="hidden max-w-full items-center gap-1.5 rounded-full border border-amber-400/30 bg-slate-950/75 px-3 py-0.5 text-center backdrop-blur-md sm:flex">
+              <div className="hidden max-w-full items-center gap-1.5 rounded-full border border-amber-400/30 bg-slate-950/88 px-3 py-0.5 text-center sm:flex">
                 <span
                   data-testid="hud-room-name"
                   className="block truncate whitespace-nowrap text-[9px] font-black tracking-wider text-amber-200 uppercase"
@@ -1036,7 +1036,7 @@ export function GameRoot() {
                 data-testid="btn-open-map"
                 onClick={() => setMapOpen(true)}
                 title="Open World Map (M)"
-                className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 p-1.5 backdrop-blur-md hover:border-amber-300"
+                className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/88 p-1.5 hover:border-amber-300"
               >
                 <div className="grid grid-cols-8 gap-[2px]">
                   {Array.from({ length: 24 }).map((_, i) => {
@@ -1072,7 +1072,7 @@ export function GameRoot() {
                   setCodexOpen(true);
                 }}
                 title="Artifacts & Historical Codex (Tab)"
-                className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/80 px-2 py-1.5 text-[10px] font-black text-amber-200 backdrop-blur-md hover:border-amber-300"
+                className="flex items-center gap-1 rounded-xl border border-amber-400/35 bg-slate-950/88 px-2 py-1.5 text-[10px] font-black text-amber-200 hover:border-amber-300"
               >
                 <BookOpen className="h-3.5 w-3.5" />
                 <span>
@@ -1085,7 +1085,7 @@ export function GameRoot() {
                 data-testid="btn-open-coop"
                 onClick={() => setCoopOpen(true)}
                 title="2-Player QR Co-op & PvP Duel"
-                className={`flex items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[10px] font-black backdrop-blur-md ${
+                className={`flex items-center gap-1 whitespace-nowrap rounded-xl border px-2 py-1.5 text-[10px] font-black ${
                   coopStatus.connected
                     ? "border-emerald-400 bg-emerald-950/85 text-emerald-200"
                     : "border-sky-400/45 bg-slate-950/80 text-sky-200 hover:border-sky-300"
@@ -1200,7 +1200,7 @@ export function GameRoot() {
                 data-testid="net-telemetry-pill"
                 onClick={() => setTelemetryExpanded((v) => !v)}
                 title="Toggle 2P Netcode Telemetry"
-                className="flex items-center gap-1 rounded-full border border-emerald-400/35 bg-slate-950/75 px-2 py-0.5 font-mono text-[9px] font-bold tracking-tight text-emerald-300 backdrop-blur-md hover:border-emerald-300/70"
+                className="flex items-center gap-1 rounded-full border border-emerald-400/35 bg-slate-950/88 px-2 py-0.5 font-mono text-[9px] font-bold tracking-tight text-emerald-300 hover:border-emerald-300/70"
               >
                 <Activity className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
                 {telemetryExpanded ? (

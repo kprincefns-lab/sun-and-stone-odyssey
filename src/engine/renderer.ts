@@ -24,6 +24,7 @@ import {
   getWeaponAnimStyle,
   solveSkeletonFK,
 } from "./skeletonRig";
+import { findVerticalShaftSpan } from "./roomTransition";
 import type { MetroidvaniaEngine } from "./simulation";
 import { SeamlessTileRenderer, getAllLevelArtUrls } from "./tileRenderer";
 import type { EnemyState, PlayerState, SlashArc } from "./types";
@@ -59,10 +60,48 @@ export class MetroidvaniaRenderer {
     const g = c.getContext("2d", { alpha: false });
     if (g) {
       g.drawImage(bgImg, 0, 0, w, h);
+      // 15-25% biome-tinted Silksong atmospheric depth-fog wash baked directly behind playable terrain (0ms per-frame!)
+      const hazeByBiome: Record<string, [string, string, string]> = {
+        meroe: [
+          "rgba(24, 22, 72, 0.34)", // deep indigo starlight mist at zenith
+          "rgba(54, 48, 138, 0.28)", // luminous indigo horizon haze pushing Nubian pyramids into atmospheric distance!
+          "rgba(14, 14, 42, 0.56)", // dark indigo anchor mist
+        ],
+        tenochtitlan: [
+          "rgba(96, 42, 14, 0.24)",
+          "rgba(166, 86, 26, 0.22)",
+          "rgba(20, 13, 10, 0.52)",
+        ],
+        tikal: [
+          "rgba(9, 48, 46, 0.30)",
+          "rgba(18, 92, 82, 0.26)",
+          "rgba(6, 22, 22, 0.54)",
+        ],
+        zimbabwe: [
+          "rgba(82, 56, 22, 0.24)",
+          "rgba(136, 94, 32, 0.22)",
+          "rgba(20, 16, 12, 0.52)",
+        ],
+        benin: [
+          "rgba(20, 28, 52, 0.32)",
+          "rgba(38, 52, 82, 0.28)",
+          "rgba(12, 16, 32, 0.56)",
+        ],
+        lalibela: [
+          "rgba(68, 20, 28, 0.28)",
+          "rgba(112, 36, 40, 0.24)",
+          "rgba(20, 9, 14, 0.54)",
+        ],
+      };
+      const [h0, h1, h2] = hazeByBiome[biomeId] ?? [
+        "rgba(7, 9, 18, 0.28)",
+        "rgba(7, 9, 18, 0.20)",
+        "rgba(7, 9, 18, 0.52)",
+      ];
       const grad = g.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, "rgba(7, 9, 18, 0.28)");
-      grad.addColorStop(0.55, "rgba(7, 9, 18, 0.20)");
-      grad.addColorStop(1, "rgba(7, 9, 18, 0.52)");
+      grad.addColorStop(0, h0);
+      grad.addColorStop(0.55, h1);
+      grad.addColorStop(1, h2);
       g.fillStyle = grad;
       g.fillRect(0, 0, w, h);
     }
@@ -185,6 +224,10 @@ export class MetroidvaniaRenderer {
       ctx.fillRect(0, 0, canvasW, canvasH);
     }
 
+    // 1b. Silksong Atmospheric Depth Separation: 15-25% biome-tinted depth-fog wash + slow 0.45x distant motes
+    // strictly BEHIND playable terrain so distant monuments recede and foreground stones/heroes pop!
+    this.atmosphere.drawAtmosphericDepthHaze(ctx, canvasW, canvasH, engine.cameraX, activeBiomeId);
+
     // Benin storm occasional lightning glint
     if (biome.particleStyle === "storm" && Math.sin(this.time * 2.1) > 0.975) {
       ctx.fillStyle = "rgba(186, 230, 253, 0.16)";
@@ -223,9 +266,9 @@ export class MetroidvaniaRenderer {
       viewH
     );
 
-    // 4. Draw Exit Guides & Living Environmental Props (bending ferns, clay pots, braziers, lanterns)
+    // 4. Draw Exit Guides & Living Environmental Props (bending ferns/reeds, clay pots, wall torches, braziers, lanterns)
     this.drawExitMarkers(ctx, engine, biome.accentColor);
-    this.atmosphere.drawInteractiveProps(ctx, this.time, (s) => this.getImg(s));
+    this.atmosphere.drawInteractiveProps(ctx, this.time, (s) => this.getImg(s), activeBiomeId);
 
     // 5. Draw Interactive World Props (Shrine, Tablet, Chests, Grapple Rings, Relics, Artifacts, Drops)
     this.drawWorldProps(ctx, engine, focusP);
@@ -333,31 +376,90 @@ export class MetroidvaniaRenderer {
         ctx.fillStyle = "#fde68a";
         ctx.fillText(targetName.toUpperCase(), 12, 10.6 * TILE_SIZE);
       } else if (ex.dir === "down") {
-        const g = ctx.createLinearGradient(0, worldH - 40, 0, worldH);
+        const span = findVerticalShaftSpan(room, "down", ex.spawnX);
+        const leftX = span.startCol * TILE_SIZE;
+        const rightX = (span.endCol + 1) * TILE_SIZE;
+        const g = ctx.createLinearGradient(0, worldH - 68, 0, worldH);
         g.addColorStop(0, "rgba(251, 191, 36, 0)");
         g.addColorStop(1, accentColor);
-        ctx.globalAlpha = 0.28 + pulse * 0.22;
+        ctx.globalAlpha = 0.24 + pulse * 0.16;
         ctx.fillStyle = g;
-        ctx.fillRect(ex.spawnX - 60, worldH - 40, 120, 40);
+        ctx.fillRect(leftX, worldH - 68, span.widthPx, 68);
 
-        ctx.globalAlpha = 0.9;
+        // Carved glowing stone arch-pillars flanking the floor drop shaft
+        ctx.globalAlpha = 0.85;
+        ctx.fillStyle = "#1e1b18";
+        ctx.fillRect(leftX - 8, worldH - 52, 8, 22);
+        ctx.fillRect(rightX, worldH - 52, 8, 22);
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(leftX - 6, worldH - 48, 4, 14);
+        ctx.fillRect(rightX + 2, worldH - 48, 4, 14);
+
+        ctx.globalAlpha = 0.92;
         ctx.fillStyle = "#fef08a";
-        ctx.font = "bold 16px sans-serif";
+        ctx.font = "bold 15px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("▼", ex.spawnX, worldH - 10 + drift * 0.4);
+        ctx.fillText("▼", span.centerX, worldH - 12 + drift * 0.4);
+        ctx.font = "bold 9px sans-serif";
+        ctx.fillStyle = "#fde68a";
+        ctx.fillText(targetName.toUpperCase(), span.centerX, worldH - 28);
       } else if (ex.dir === "up") {
-        const g = ctx.createLinearGradient(0, 0, 0, 40);
-        g.addColorStop(0, accentColor);
-        g.addColorStop(1, "rgba(251, 191, 36, 0)");
-        ctx.globalAlpha = 0.28 + pulse * 0.22;
-        ctx.fillStyle = g;
-        ctx.fillRect(ex.spawnX - 60, 0, 120, 40);
+        const span = findVerticalShaftSpan(room, "up", ex.spawnX);
+        const leftX = span.startCol * TILE_SIZE;
+        const rightX = (span.endCol + 1) * TILE_SIZE;
 
+        // Soft volumetric light shaft streaming downward from upper chamber!
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const beamH = 190;
+        const g = ctx.createLinearGradient(0, 0, 0, beamH);
+        g.addColorStop(0, accentColor);
+        g.addColorStop(0.55, "rgba(253, 224, 71, 0.10)");
+        g.addColorStop(1, "rgba(253, 224, 71, 0)");
+        ctx.globalAlpha = 0.26 + pulse * 0.14;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(leftX + 4, 0);
+        ctx.lineTo(rightX - 4, 0);
+        ctx.lineTo(rightX + 28, beamH);
+        ctx.lineTo(leftX - 28, beamH);
+        ctx.closePath();
+        ctx.fill();
+
+        // Upward-drifting luminous dust motes rising smoothly into the ceiling opening
+        for (let m = 0; m < 8; m++) {
+          const frac = (this.time * 0.42 + m * 0.125) % 1;
+          const my = beamH * (1 - frac);
+          const mx =
+            leftX +
+            14 +
+            ((m * 37) % Math.max(20, span.widthPx - 28)) +
+            Math.sin(this.time * 2.6 + m * 1.9) * 8;
+          ctx.globalAlpha = Math.sin(frac * Math.PI) * 0.78;
+          ctx.fillStyle = m % 2 === 0 ? "#fef08a" : accentColor;
+          ctx.beginPath();
+          ctx.arc(mx, my, 1.8 + (m % 3) * 0.7, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Glowing carved stone arch-markers framing left & right of ceiling opening
         ctx.globalAlpha = 0.9;
+        ctx.fillStyle = "#1c1917";
+        ctx.fillRect(leftX - 10, 0, 10, 34);
+        ctx.fillRect(rightX, 0, 10, 34);
+        ctx.fillStyle = accentColor;
+        ctx.fillRect(leftX - 7, 6, 4, 22);
+        ctx.fillRect(rightX + 3, 6, 4, 22);
+
+        ctx.globalAlpha = 0.94;
         ctx.fillStyle = "#fef08a";
         ctx.font = "bold 16px sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("▲", ex.spawnX, 24 - drift * 0.4);
+        ctx.fillText("▲", span.centerX, 24 - drift * 0.4);
+        ctx.font = "bold 9px sans-serif";
+        ctx.fillStyle = "#fde68a";
+        ctx.fillText(targetName.toUpperCase(), span.centerX, 40);
       }
     }
     ctx.restore();
@@ -560,11 +662,16 @@ export class MetroidvaniaRenderer {
       });
     }
 
-    // Ground contact shadow (wider when sliding low)
+    // Soft two-layer Silksong ground contact shadow (wider when sliding low, fades subtly when airborne)
     ctx.save();
-    ctx.fillStyle = "rgba(0,0,0,0.42)";
+    const shScale = p.onGround ? 1.0 : 0.72;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
     ctx.beginPath();
-    ctx.ellipse(p.x, p.y - 1, p.isSliding ? 25 : 18, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x, p.y - 1, (p.isSliding ? 31 : 24) * shScale, 6.5 * shScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(0, 0, 0, 0.50)";
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y - 1, (p.isSliding ? 21 : 14) * shScale, 3.8 * shScale, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 

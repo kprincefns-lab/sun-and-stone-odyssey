@@ -285,7 +285,8 @@ export class HeroRigInstance {
       this.clock,
       params.animProgress,
       wStyle,
-      params.aimAngle
+      params.aimAngle,
+      params.weaponId
     );
 
     // Upper-body layering: keep legs walking/sprinting/jumping while aiming RANGED_SHOT or GRAPPLE_ZIP
@@ -304,7 +305,11 @@ export class HeroRigInstance {
       targetPose = layerUpperBodyAim(locoPose, targetPose, 1.0);
     }
 
-    if (params.instantPose || params.animState === "DOUBLE_JUMP_FLIP") {
+    if (
+      params.instantPose ||
+      params.animState === "DOUBLE_JUMP_FLIP" ||
+      params.animState === "COMBO_4"
+    ) {
       this.blendedPose = targetPose;
       this.blendTimer = 1;
     } else {

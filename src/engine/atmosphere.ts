@@ -31,6 +31,12 @@ export interface RoomClayPot {
   broken: boolean;
 }
 
+export interface RoomWallTorch {
+  x: number;
+  y: number;
+  phase: number;
+}
+
 interface BiomeParticle {
   x: number;
   y: number;
@@ -40,6 +46,7 @@ interface BiomeParticle {
   rot: number;
   vrot: number;
   phase: number;
+  depth: 0 | 1 | 2; // 0 = 0.45x distant back, 1 = 1.0x world mid, 2 = 1.32x foreground parallax
   kind: "petal" | "spore" | "dust" | "ember" | "rain" | "star";
 }
 
@@ -72,23 +79,27 @@ export class SilksongAtmosphere {
   private currentRoomId = "";
   private braziers: RoomBrazier[] = [];
   private lanterns: RoomLantern[] = [];
+  private wallTorches: RoomWallTorch[] = [];
   private foliage: RoomFoliage[] = [];
   private pots: RoomClayPot[] = [];
   private shards: PotShard[] = [];
   private particles: BiomeParticle[] = [];
   private emberAccum = 0;
+  private hazeCache = new Map<string, HTMLCanvasElement>();
 
   constructor() {
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 54; i++) {
+      const depth = (i % 3 === 0 ? 0 : i % 3 === 1 ? 1 : 2) as 0 | 1 | 2;
       this.particles.push({
         x: Math.random() * 1400,
         y: Math.random() * 640,
         vx: -14 + Math.random() * 28,
         vy: -10 + Math.random() * 24,
-        size: 2 + Math.random() * 3.5,
+        size: depth === 2 ? 2.8 + Math.random() * 2.8 : depth === 0 ? 1.4 + Math.random() * 1.8 : 2 + Math.random() * 2.8,
         rot: Math.random() * Math.PI * 2,
         vrot: (Math.random() - 0.5) * 3,
         phase: Math.random() * Math.PI * 2,
+        depth,
         kind: "dust",
       });
     }
@@ -100,6 +111,7 @@ export class SilksongAtmosphere {
     this.currentRoomId = room.id;
     this.braziers = [];
     this.lanterns = [];
+    this.wallTorches = [];
     this.foliage = [];
     this.pots = [];
     this.shards = [];
@@ -107,7 +119,7 @@ export class SilksongAtmosphere {
     const biome = room.biome;
     const cols = room.cols;
 
-    // 1. Scan solid ground floors (row 14) & elevated stone floors for braziers, clay pots & bending ferns
+    // 1. Scan solid ground floors (row 14) & elevated stone floors for braziers, clay pots & bending ferns/reeds
     const candidates: Array<{ x: number; y: number; col: number; row: number }> = [];
     for (let r = 4; r < ROOM_ROWS; r++) {
       for (let c = 2; c < cols - 2; c++) {
@@ -166,11 +178,11 @@ export class SilksongAtmosphere {
         continue;
       }
 
-      if (rVal < 0.34 && biome !== "meroe") {
+      if (rVal < (biome === "meroe" ? 0.24 : 0.36)) {
         this.foliage.push({
           x: spot.x + (rVal - 0.17) * 28,
           y: spot.y,
-          scale: 0.72 + rVal * 1.15,
+          scale: biome === "meroe" ? 0.62 + rVal * 0.9 : 0.72 + rVal * 1.15,
           flip: rVal > 0.17 ? 1 : -1,
           bend: 0,
           bendVel: 0,
@@ -184,6 +196,23 @@ export class SilksongAtmosphere {
         const s = candidates[idx];
         if (s && clearSpot(s.x, s.y, 48) && !this.braziers.some((b) => Math.abs(b.x - s.x) < 140)) {
           this.braziers.push({ x: s.x, y: s.y, phase: idx });
+        }
+      }
+    }
+
+    // 1b. Flickering Wall-Mounted Temple Torches along elevated mid-ground stone faces
+    let lastTorchX = -999;
+    for (let c = 3; c < cols - 3; c += 2) {
+      for (let r = 4; r <= 11; r += 3) {
+        const cur = engine.getTile(c, r);
+        const below = engine.getTile(c, r + 1);
+        const tx = c * TILE_SIZE + TILE_SIZE * 0.5;
+        const ty = r * TILE_SIZE + 14;
+        const rv = hashSeed(room.id, c * 41 + r * 13);
+        if (cur === "." && (below === "." || below === "=") && tx - lastTorchX > 290 && rv > 0.56 && clearSpot(tx, ty + 20, 68)) {
+          this.wallTorches.push({ x: tx, y: ty, phase: rv * Math.PI * 2 });
+          lastTorchX = tx;
+          break;
         }
       }
     }
@@ -352,17 +381,17 @@ export class SilksongAtmosphere {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     ctx.fillStyle = rayColors[biome];
-    const count = Math.max(3, Math.floor(worldW / 320));
+    const count = Math.min(3, Math.max(2, Math.floor(worldW / 440)));
     for (let i = 0; i < count; i++) {
-      const rx = 140 + i * 320 + Math.sin(time * 0.45 + i * 1.7) * 28;
-      const rw = 64 + (i % 3) * 26;
+      const rx = 180 + i * 390 + Math.sin(time * 0.45 + i * 1.7) * 24;
+      const rw = 48 + (i % 2) * 18;
       const alphaPulse = 0.72 + 0.28 * Math.sin(time * 0.9 + i * 2.1);
       ctx.globalAlpha = alphaPulse;
       ctx.beginPath();
       ctx.moveTo(rx, 0);
       ctx.lineTo(rx + rw, 0);
-      ctx.lineTo(rx + rw + 165, worldH * 0.86);
-      ctx.lineTo(rx + 165, worldH * 0.86);
+      ctx.lineTo(rx + rw + 140, worldH * 0.84);
+      ctx.lineTo(rx + 140, worldH * 0.84);
       ctx.closePath();
       ctx.fill();
     }
@@ -395,13 +424,47 @@ export class SilksongAtmosphere {
   }
 
   /**
-   * Draws grounded interactive environmental props (braziers, hanging lanterns, clay pots, bending ferns)
-   * right behind the heroes so silhouettes stay crisp.
+   * Draws slow distant (0.45x parallax) starlight/dust motes floating in the baked biome atmospheric haze
+   * strictly BEHIND playable terrain (0 full-screen alpha blits!).
+   */
+  public drawAtmosphericDepthHaze(
+    ctx: CanvasRenderingContext2D,
+    canvasW: number,
+    canvasH: number,
+    cameraX: number,
+    _biome: BiomeId
+  ) {
+    // Layer 0 (0.45x slow distant parallax motes drifting in the background haze)
+    ctx.save();
+    for (const pt of this.particles) {
+      if (pt.depth !== 0) continue;
+      const px = ((pt.x - cameraX * 0.45) % (canvasW + 40) + (canvasW + 40)) % (canvasW + 40) - 20;
+      const py = (pt.y % (canvasH + 20) + (canvasH + 20)) % (canvasH + 20) - 10;
+      ctx.globalAlpha = 0.28 + 0.24 * (0.5 + 0.5 * Math.sin(pt.phase));
+      ctx.fillStyle =
+        pt.kind === "star"
+          ? "#c7d2fe"
+          : pt.kind === "spore"
+            ? "#5eead4"
+            : pt.kind === "petal"
+              ? "#fbbf24"
+              : "#fde68a";
+      ctx.beginPath();
+      ctx.arc(px, py, pt.size * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draws grounded interactive environmental props (braziers, wall-mounted torches, hanging lanterns,
+   * clay pots, bending ferns/reeds) right behind the heroes so silhouettes stay crisp.
    */
   public drawInteractiveProps(
     ctx: CanvasRenderingContext2D,
     time: number,
-    getImg: (s: string) => HTMLImageElement | null
+    getImg: (s: string) => HTMLImageElement | null,
+    biome: BiomeId = "tenochtitlan"
   ) {
     const brazierImg = getImg("/assets/level/prop_brazier.png");
     const lanternImg = getImg("/assets/level/prop_lantern.png");
@@ -413,14 +476,59 @@ export class SilksongAtmosphere {
       [1, "rgba(239, 68, 68, 0)"],
     ]);
 
-    // 1. Physically bending ferns/grass
+    // 0. Flickering Wall-Mounted Temple Torches (iron/bronze sconce + animated flame)
+    for (const wt of this.wallTorches) {
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 10, 18, 0.78)";
+      ctx.fillRect(wt.x - 5, wt.y - 2, 10, 16);
+      ctx.fillStyle = "#b45309";
+      ctx.fillRect(wt.x - 6, wt.y - 4, 12, 4);
+      ctx.fillStyle = "#78350f";
+      ctx.fillRect(wt.x - 2.5, wt.y, 5, 16);
+      // Warm rim reflection on stone directly behind torch
+      ctx.fillStyle = "rgba(251, 146, 60, 0.35)";
+      ctx.beginPath();
+      ctx.arc(wt.x, wt.y - 6, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (flameSprite && this.wallTorches.length > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const wt of this.wallTorches) {
+        const fl = 0.84 + 0.16 * Math.sin(time * 15 + wt.phase) + 0.08 * Math.cos(time * 24 + wt.phase);
+        const r = 13 * fl;
+        ctx.drawImage(flameSprite, wt.x + Math.sin(time * 12 + wt.phase) * 1.6 - r, wt.y - 10 - r, r * 2, r * 2);
+      }
+      ctx.restore();
+    }
+
+    // 1. Physically bending ferns / desert reeds
     for (const f of this.foliage) {
       const wind = Math.sin(time * 2.3 + f.x * 0.04) * 0.06;
       ctx.save();
       ctx.translate(f.x, f.y + 2);
       ctx.rotate(f.bend + wind);
       ctx.scale(f.flip, 1);
-      if (fernImg) {
+      if (biome === "meroe") {
+        // Golden desert reeds / papyrus stalks swaying along Kushite sandstone
+        ctx.strokeStyle = "#b48a4e";
+        ctx.lineWidth = 2.0;
+        const h = 26 * f.scale;
+        ctx.beginPath();
+        ctx.moveTo(-4, 0);
+        ctx.quadraticCurveTo(-7, -h * 0.55, -10, -h);
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(2, -h * 0.6, 5, -h * 1.12);
+        ctx.moveTo(4, 0);
+        ctx.quadraticCurveTo(8, -h * 0.5, 11, -h * 0.85);
+        ctx.stroke();
+        ctx.fillStyle = "#e7c17a";
+        ctx.beginPath();
+        ctx.ellipse(-10, -h, 2.2, 4.5, -0.25, 0, Math.PI * 2);
+        ctx.ellipse(5, -h * 1.12, 2.4, 5, 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (fernImg) {
         const w = 44 * f.scale;
         const h = 41 * f.scale;
         ctx.drawImage(fernImg, -w / 2, -h + 3, w, h);
@@ -428,15 +536,15 @@ export class SilksongAtmosphere {
       ctx.restore();
     }
 
-    // 2. Destructible Clay Pots / Amphorae
+    // 2. Destructible Clay Pots / Amphorae with soft ground contact shadow
     for (const pot of this.pots) {
       if (pot.broken) continue;
       if (potImg) {
         const w = 30 * pot.scale;
         const h = 42 * pot.scale;
-        ctx.fillStyle = "rgba(0,0,0,0.38)";
+        ctx.fillStyle = "rgba(0,0,0,0.44)";
         ctx.beginPath();
-        ctx.ellipse(pot.x, pot.y - 1, w * 0.42, 4, 0, 0, Math.PI * 2);
+        ctx.ellipse(pot.x, pot.y - 1, w * 0.45, 4.5, 0, 0, Math.PI * 2);
         ctx.fill();
         ctx.drawImage(potImg, pot.x - w / 2, pot.y - h + 2, w, h);
       }
@@ -458,8 +566,12 @@ export class SilksongAtmosphere {
       ctx.restore();
     }
 
-    // 3. Carved Fire Braziers + flickering pre-baked additive flames
+    // 3. Carved Fire Braziers + soft ground contact shadow + flickering pre-baked additive flames
     for (const br of this.braziers) {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+      ctx.beginPath();
+      ctx.ellipse(br.x, br.y, 24, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
       if (brazierImg) {
         ctx.drawImage(brazierImg, br.x - 24, br.y - 54, 48, 56);
       }
@@ -497,12 +609,12 @@ export class SilksongAtmosphere {
   }
 
   /**
-   * Warm radial additive light pools cast by braziers & lanterns onto nearby stone AND heroes' capes!
+   * Warm radial additive light pools cast by braziers, wall torches & lanterns onto nearby stone AND heroes' capes!
    * Uses pre-baked offscreen glow sprites (15x faster than per-frame createRadialGradient).
    */
   public drawWarmLightsAndParticles(ctx: CanvasRenderingContext2D, time: number) {
     const brazierPool = this.getGlowSprite("brazier_pool", [
-      [0, "rgba(251, 146, 60, 0.24)"],
+      [0, "rgba(251, 146, 60, 0.25)"],
       [0.5, "rgba(245, 158, 11, 0.11)"],
       [1, "rgba(245, 158, 11, 0)"],
     ]);
@@ -519,8 +631,13 @@ export class SilksongAtmosphere {
       if (brazierPool) {
         for (const br of this.braziers) {
           const flicker = 0.88 + 0.12 * Math.sin(time * 11 + br.phase);
-          const rad = 115 * flicker;
-          ctx.drawImage(brazierPool, br.x - rad, br.y - 42 - rad, rad * 2, rad * 2);
+          const rad = 112 * flicker;
+          ctx.drawImage(brazierPool, br.x - rad, br.y - 36 - rad, rad * 2, rad * 2);
+        }
+        for (const wt of this.wallTorches) {
+          const fl = 0.86 + 0.14 * Math.sin(time * 13 + wt.phase);
+          const rad = 74 * fl;
+          ctx.drawImage(brazierPool, wt.x - rad, wt.y - 10 - rad, rad * 2, rad * 2);
         }
       }
       if (lanternPool) {
@@ -534,10 +651,11 @@ export class SilksongAtmosphere {
       ctx.restore();
     }
 
-    // 2. Biome atmospheric particles (petals, spores, embers, rain)
+    // 2. Layer 1 (1.0x world-space atmospheric particles: petals, spores, embers, rain, starlight)
     ctx.save();
     for (const pt of this.particles) {
-      const alpha = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(pt.phase));
+      if (pt.depth !== 1) continue;
+      const alpha = 0.36 + 0.46 * (0.5 + 0.5 * Math.sin(pt.phase));
       ctx.globalAlpha = alpha;
       if (pt.kind === "rain") {
         ctx.strokeStyle = "rgba(186, 230, 253, 0.52)";
@@ -550,7 +668,7 @@ export class SilksongAtmosphere {
         ctx.save();
         ctx.translate(pt.x, pt.y);
         ctx.rotate(pt.rot);
-        ctx.fillStyle = pt.size > 3.8 ? "#f97316" : "#fbbf24";
+        ctx.fillStyle = pt.size > 3.5 ? "#f97316" : "#fbbf24";
         ctx.beginPath();
         ctx.ellipse(0, 0, pt.size * 1.2, pt.size * 0.58, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -572,7 +690,7 @@ export class SilksongAtmosphere {
       } else if (pt.kind === "star") {
         ctx.fillStyle = "#bfdbfe";
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, pt.size * 0.65, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, pt.size * 0.7, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.fillStyle = "#fde68a";
@@ -586,22 +704,75 @@ export class SilksongAtmosphere {
 
   private fgCache = new Map<string, HTMLCanvasElement>();
 
-  private getDarkenedSilhouette(
+  /**
+   * Pre-bakes a darkened, softly out-of-focus foreground silhouette via a cheap 0.45x
+   * downscale-then-upscale offscreen pass (zero per-frame ctx.filter cost on mobile!).
+   */
+  private getSoftFocusSilhouette(
     key: string,
     img: HTMLImageElement,
     darkenAlpha: number
   ): HTMLCanvasElement {
     const cached = this.fgCache.get(key);
     if (cached) return cached;
+    const natW = img.naturalWidth || img.width;
+    const natH = img.naturalHeight || img.height;
+    const smallW = Math.max(16, Math.round(natW * 0.35));
+    const smallH = Math.max(16, Math.round(natH * 0.35));
+
+    const small = document.createElement("canvas");
+    small.width = smallW;
+    small.height = smallH;
+    const sg = small.getContext("2d");
+    if (sg) {
+      sg.imageSmoothingEnabled = true;
+      sg.drawImage(img, 0, 0, smallW, smallH);
+      sg.globalCompositeOperation = "source-atop";
+      sg.fillStyle = `rgba(4, 6, 16, ${darkenAlpha})`;
+      sg.fillRect(0, 0, smallW, smallH);
+    }
+
     const c = document.createElement("canvas");
-    c.width = img.naturalWidth || img.width;
-    c.height = img.naturalHeight || img.height;
+    c.width = natW;
+    c.height = natH;
     const g = c.getContext("2d");
     if (g) {
-      g.drawImage(img, 0, 0);
-      g.globalCompositeOperation = "source-atop";
-      g.fillStyle = `rgba(5, 8, 18, ${darkenAlpha})`;
-      g.fillRect(0, 0, c.width, c.height);
+      g.imageSmoothingEnabled = true;
+      g.drawImage(small, 0, 0, natW, natH);
+    }
+    this.fgCache.set(key, c);
+    return c;
+  }
+
+  private getProceduralSoftProp(
+    key: string,
+    w: number,
+    h: number,
+    drawFn: (g: CanvasRenderingContext2D, w: number, h: number) => void
+  ): HTMLCanvasElement | null {
+    if (typeof document === "undefined") return null;
+    const cached = this.fgCache.get(key);
+    if (cached) return cached;
+
+    // Render at 45% resolution into a small canvas for automatic bilinear depth-of-field softness!
+    const sw = Math.max(16, Math.round(w * 0.45));
+    const sh = Math.max(16, Math.round(h * 0.45));
+    const small = document.createElement("canvas");
+    small.width = sw;
+    small.height = sh;
+    const sg = small.getContext("2d");
+    if (sg) {
+      sg.scale(sw / w, sh / h);
+      drawFn(sg, w, h);
+    }
+
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const g = c.getContext("2d");
+    if (g) {
+      g.imageSmoothingEnabled = true;
+      g.drawImage(small, 0, 0, w, h);
     }
     this.fgCache.set(key, c);
     return c;
@@ -621,13 +792,13 @@ export class SilksongAtmosphere {
       const vig = g.createRadialGradient(
         w * 0.5,
         h * 0.5,
-        Math.min(w, h) * 0.42,
+        Math.min(w, h) * 0.44,
         w * 0.5,
         h * 0.5,
-        Math.max(w, h) * 0.72
+        Math.max(w, h) * 0.74
       );
       vig.addColorStop(0, "rgba(0,0,0,0)");
-      vig.addColorStop(1, "rgba(4, 6, 14, 0.34)");
+      vig.addColorStop(1, "rgba(4, 6, 16, 0.36)");
       g.fillStyle = vig;
       g.fillRect(0, 0, w, h);
     }
@@ -638,8 +809,9 @@ export class SilksongAtmosphere {
   }
 
   /**
-   * Signature Silksong Foreground Parallax Layer drawn OVER gameplay in screen space at 1.22x camera speed!
-   * Uses pre-darkened offscreen silhouettes & cached vignette (zero per-frame radial gradients).
+   * Signature Silksong Foreground Parallax Layer drawn OVER gameplay in screen space at 1.18x-1.25x speed!
+   * Features softly out-of-focus jagged rock arch corners, swaying hanging unlit incense censers,
+   * crumbling sandstone column bases, draping vines, 1.32x foreground motes, and subtle edge vignette.
    */
   public drawForegroundParallax(
     ctx: CanvasRenderingContext2D,
@@ -654,33 +826,148 @@ export class SilksongAtmosphere {
     const pillarImg = getImg("/assets/level/fg_pillar.png");
     const fernImg = getImg("/assets/level/prop_fern.png");
 
-    const darkVines = vinesImg ? this.getDarkenedSilhouette("vines", vinesImg, 0.58) : null;
-    const darkPillar = pillarImg ? this.getDarkenedSilhouette("pillar", pillarImg, 0.74) : null;
-    const darkFern = fernImg ? this.getDarkenedSilhouette("fern", fernImg, 0.68) : null;
+    const darkVines = vinesImg ? this.getSoftFocusSilhouette("vines_soft", vinesImg, 0.68) : null;
+    const darkPillar = pillarImg ? this.getSoftFocusSilhouette("pillar_soft", pillarImg, 0.82) : null;
+    const darkFern = fernImg ? this.getSoftFocusSilhouette("fern_soft", fernImg, 0.76) : null;
+
+    // Pre-baked soft-focus jagged rock arch spandrel (top edge framing)
+    const rockArch = this.getProceduralSoftProp("fg_rock_arch", 180, 92, (g, w, h) => {
+      g.fillStyle = "#060813";
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(w, 0);
+      g.lineTo(w, 16);
+      g.lineTo(w * 0.78, 22);
+      g.lineTo(w * 0.62, 34);
+      g.lineTo(w * 0.44, 24);
+      g.lineTo(w * 0.28, 52);
+      g.lineTo(w * 0.14, 68);
+      g.lineTo(0, h);
+      g.closePath();
+      g.fill();
+    });
+
+    // Pre-baked soft-focus crumbling sandstone column stump (bottom edge framing)
+    const brokenColumn = this.getProceduralSoftProp("fg_broken_col", 96, 86, (g, w, h) => {
+      g.fillStyle = "#070915";
+      g.beginPath();
+      g.moveTo(8, h);
+      g.lineTo(14, 28);
+      g.lineTo(24, 14);
+      g.lineTo(38, 22);
+      g.lineTo(54, 10);
+      g.lineTo(68, 24);
+      g.lineTo(76, 18);
+      g.lineTo(86, h);
+      g.closePath();
+      g.fill();
+      // Subtle top rim edge highlight so column reads as sculpted stone silhouette
+      g.strokeStyle = "rgba(148, 163, 184, 0.22)";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.moveTo(14, 28);
+      g.lineTo(24, 14);
+      g.lineTo(38, 22);
+      g.lineTo(54, 10);
+      g.lineTo(68, 24);
+      g.stroke();
+    });
+
+    // Pre-baked soft-focus hanging unlit temple incense censer silhouette
+    const censer = this.getProceduralSoftProp("fg_censer", 48, 96, (g, w) => {
+      const cx = w * 0.5;
+      g.strokeStyle = "#060814";
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(cx, 0);
+      g.lineTo(cx, 48);
+      g.stroke();
+      g.fillStyle = "#060814";
+      // Ornate censer bell body
+      g.beginPath();
+      g.moveTo(cx, 44);
+      g.lineTo(cx + 15, 62);
+      g.lineTo(cx + 11, 78);
+      g.lineTo(cx, 88);
+      g.lineTo(cx - 11, 78);
+      g.lineTo(cx - 15, 62);
+      g.closePath();
+      g.fill();
+      g.strokeStyle = "rgba(148, 163, 184, 0.2)";
+      g.lineWidth = 1.5;
+      g.stroke();
+    });
 
     const fgShift = cameraX * 1.22;
-    const span = 520;
-    const startIdx = Math.floor((fgShift - 200) / span);
-    const endIdx = Math.ceil((fgShift + canvasW + 200) / span);
+    const span = 460;
+    const startIdx = Math.floor((fgShift - 220) / span);
+    const endIdx = Math.ceil((fgShift + canvasW + 220) / span);
 
     ctx.save();
     for (let i = startIdx; i <= endIdx; i++) {
       const sx = i * span - fgShift;
 
-      if ((biome === "tikal" || biome === "tenochtitlan" || biome === "benin") && darkVines) {
-        const sway = Math.sin(time * 1.5 + i * 1.4) * 5;
-        ctx.globalAlpha = biome === "tikal" ? 0.55 : 0.36;
-        ctx.drawImage(darkVines, sx + sway, -18, 128, 92);
+      // 1. Top jagged rock arch spandrels (1.24x parallax along top ceiling margin)
+      if (rockArch && i % 2 === 0) {
+        const archX = i * span - cameraX * 1.24;
+        ctx.globalAlpha = 0.62;
+        ctx.drawImage(rockArch, archX - 30, -8, 172, 74);
+        // Mirrored opposite arch corner
+        ctx.save();
+        ctx.translate(archX + 340, -8);
+        ctx.scale(-1, 1);
+        ctx.drawImage(rockArch, 0, 0, 148, 62);
+        ctx.restore();
       }
 
-      if (i % 2 === 0 && darkPillar) {
-        ctx.globalAlpha = 0.44;
-        ctx.drawImage(darkPillar, sx + 180, canvasH - 64, 58, 96);
-      } else if (darkFern) {
-        ctx.globalAlpha = 0.48;
-        const sway = Math.sin(time * 2.1 + i) * 3;
-        ctx.drawImage(darkFern, sx + 220 + sway, canvasH - 42, 74, 56);
+      // 2. Draping vines (Tikal/Tenochtitlan/Benin) OR Swaying Hanging Unlit Censers (Meroe/Zimbabwe/Lalibela/Benin)
+      if ((biome === "tikal" || biome === "tenochtitlan") && darkVines) {
+        const sway = Math.sin(time * 1.5 + i * 1.4) * 5;
+        ctx.globalAlpha = biome === "tikal" ? 0.62 : 0.42;
+        ctx.drawImage(darkVines, sx + sway, -16, 134, 92);
       }
+      if (censer && (biome === "meroe" || biome === "lalibela" || biome === "zimbabwe" || biome === "benin")) {
+        const cx = i * span + 170 - cameraX * 1.19;
+        const sway = Math.sin(time * 1.25 + i * 1.9) * 0.08;
+        ctx.save();
+        ctx.globalAlpha = 0.64;
+        ctx.translate(cx, -4);
+        ctx.rotate(sway);
+        ctx.drawImage(censer, -22, 0, 44, 86);
+        ctx.restore();
+      }
+
+      // 3. Bottom-edge crumbling sandstone / temple column bases (strictly bottom 48px rim — zero touch button obstruction!)
+      if (i % 2 === 0 && brokenColumn) {
+        ctx.globalAlpha = 0.66;
+        ctx.drawImage(brokenColumn, sx + 95, canvasH - 54, 88, 66);
+      } else if (darkPillar) {
+        ctx.globalAlpha = 0.56;
+        ctx.drawImage(darkPillar, sx + 160, canvasH - 56, 56, 86);
+      } else if (darkFern) {
+        ctx.globalAlpha = 0.54;
+        const sway = Math.sin(time * 2.1 + i) * 3;
+        ctx.drawImage(darkFern, sx + 210 + sway, canvasH - 38, 72, 50);
+      }
+    }
+
+    // 4. Layer 2 (1.32x fast foreground parallax starlight/ember/dust motes!)
+    for (const pt of this.particles) {
+      if (pt.depth !== 2) continue;
+      const fx = ((pt.x - cameraX * 1.32) % (canvasW + 60) + (canvasW + 60)) % (canvasW + 60) - 30;
+      const fy = (pt.y % (canvasH + 30) + (canvasH + 30)) % (canvasH + 30) - 15;
+      ctx.globalAlpha = 0.34 + 0.34 * (0.5 + 0.5 * Math.sin(pt.phase));
+      ctx.fillStyle =
+        pt.kind === "star"
+          ? "#e0e7ff"
+          : pt.kind === "spore"
+            ? "#5eead4"
+            : pt.kind === "petal"
+              ? "#fb923c"
+              : "#fef08a";
+      ctx.beginPath();
+      ctx.arc(fx, fy, pt.size * 0.9, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }
