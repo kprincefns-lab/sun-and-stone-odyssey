@@ -3647,6 +3647,8 @@ export class MetroidvaniaEngine {
     if (changedRoom) {
       this.guestSnapBuffer.length = 0;
       this.roomTransitionFlash = 0.22;
+      this.cameraX = Math.max(0, snap.p[1].x - 420);
+      this.cameraY = Math.max(0, snap.p[1].y - 220);
       soundEngine.setBiomeAudio(snap.bi, snap.pm === "duel" || !!snap.ab ? "boss" : "explore");
     } else if (snap.t % 20 === 0) {
       this.updateDynamicBiomeAudio();
